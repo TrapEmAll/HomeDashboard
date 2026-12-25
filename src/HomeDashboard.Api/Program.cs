@@ -85,6 +85,7 @@ builder.Services.AddHttpClient("update-check", client =>
 });
 builder.Services.AddHttpClient("push-alerts", client => client.Timeout = TimeSpan.FromSeconds(15));
 builder.Services.AddHostedService<PushAlertService>();
+builder.Services.AddHostedService<DownloadQuietHoursService>();
 builder.Services.AddSingleton<UpdateService>();
 builder.Services.AddSingleton<IUpdateService>(provider => provider.GetRequiredService<UpdateService>());
 builder.Services.AddHostedService(provider => provider.GetRequiredService<UpdateService>());

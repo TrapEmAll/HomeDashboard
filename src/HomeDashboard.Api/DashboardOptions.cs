@@ -19,6 +19,9 @@ public sealed class DashboardOptions
     public int DiscordRateLimitWindowSeconds { get; init; } = 60;
     public int DiscordApiHealthFailureThreshold { get; init; } = 3;
     public int AlertNotifyIntervalMinutes { get; init; } = 10;
+    public bool DownloadQuietHoursEnabled { get; init; }
+    public TimeOnly? DownloadQuietHoursStart { get; init; }
+    public TimeOnly? DownloadQuietHoursEnd { get; init; }
 }
 
 public sealed class ServiceDefinition

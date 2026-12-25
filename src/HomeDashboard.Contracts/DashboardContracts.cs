@@ -247,7 +247,8 @@ public enum AuditEventType
     DiscordGatewayReconnect,
     DiscordApiOutage,
     DiscordAlertNotice,
-    UpdateInitiated
+    UpdateInitiated,
+    QuietHoursApplied
 }
 
 public sealed record SetupStatus(
