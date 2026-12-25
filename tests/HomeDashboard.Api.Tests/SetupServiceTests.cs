@@ -105,18 +105,38 @@ public sealed class SetupServiceTests
     }
 
     [Fact]
-    public void Merging_local_sections_keeps_unrelated_sections()
+    public void Merging_local_sections_upserts_keys_and_keeps_unwritten_values()
     {
-        var existing = System.Text.Json.Nodes.JsonNode.Parse("""{"Update":{"Branch":"main","CheckIntervalMinutes":30},"Security":{"TotpSecret":"old"}}""");
-        var settings = System.Text.Json.Nodes.JsonNode.Parse("""{"Security":{"DashboardPasswordHash":"new"},"Dashboard":{"DefaultAgentId":"pc"}}""")!;
+        var existing = System.Text.Json.Nodes.JsonNode.Parse("""
+        {
+          "Update": { "Repository": "TrapEmAll/HomeDashboard", "CheckIntervalMinutes": 0 },
+          "Security": { "TotpSecret": "enrolled-secret", "DashboardApiKey": "rotated-key" },
+          "Dashboard": { "DownloadQuietHoursEnabled": true, "DownloadQuietHoursStart": "23:30", "DefaultAgentId": "old-pc" }
+        }
+        """);
+        var settings = System.Text.Json.Nodes.JsonNode.Parse("""
+        {
+          "Security": { "DashboardPasswordHash": "new-hash" },
+          "Dashboard": { "DefaultAgentId": "new-pc", "AgentHistoryLimit": 100 }
+        }
+        """)!;
 
         var merged = LocalSettingsPath.MergeSections(existing, settings).ToJsonString();
 
-        Assert.Contains("\"Update\"", merged);
-        Assert.Contains("main", merged);
-        Assert.DoesNotContain("old", merged);
-        Assert.Contains("new", merged);
-        Assert.Contains("\"pc\"", merged);
+        Assert.Contains("\"CheckIntervalMinutes\":0", merged);
+        Assert.Contains("enrolled-secret", merged);          // TOTP survives a settings save
+        Assert.Contains("rotated-key", merged);              // unwritten key survives
+        Assert.Contains("new-hash", merged);
+        Assert.Contains("\"DownloadQuietHoursEnabled\":true", merged);
+        Assert.Contains("23:30", merged);
+        Assert.Contains("new-pc", merged);
+        Assert.Contains("100", merged);
+
+        // A key the save does provide is upserted (SaveAsync legitimately rewrites it).
+        var overwritten = LocalSettingsPath.MergeSections(existing, System.Text.Json.Nodes.JsonNode.Parse(
+            """{"Security":{"DashboardApiKey":"fresh-key"}}""")!).ToJsonString();
+        Assert.Contains("fresh-key", overwritten);
+        Assert.DoesNotContain("rotated-key", overwritten);
     }
 
     private static SetupService CreateSetup(out InMemorySettingsWriter writer)

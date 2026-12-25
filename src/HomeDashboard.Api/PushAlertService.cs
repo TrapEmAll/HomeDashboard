@@ -12,6 +12,8 @@ public sealed class PushAlertService(
     ILogger<PushAlertService> logger) : BackgroundService
 {
     private string? lastNotice;
+    private DateTimeOffset lastPlexDeliveredAt = DateTimeOffset.UtcNow;
+    private DateTimeOffset nextPlexCheckAt = DateTimeOffset.MinValue;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -21,6 +23,7 @@ public sealed class PushAlertService(
             try
             {
                 await PushAsync(stoppingToken);
+                await PushPlexEventsAsync(stoppingToken);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -38,6 +41,34 @@ public sealed class PushAlertService(
         }
     }
 
+    /// <summary>Delivers recent Plex inbox events when the ntfy integration is opted in.</summary>
+    private async Task PushPlexEventsAsync(CancellationToken cancellationToken)
+    {
+        var configuration = commandCenter.GetNtfyConfiguration();
+        if (configuration is null || !configuration.PlexNotifications) return;
+        if (DateTimeOffset.UtcNow < nextPlexCheckAt) return;
+        nextPlexCheckAt = DateTimeOffset.UtcNow.AddMinutes(Math.Max(5, options.Value.AlertNotifyIntervalMinutes));
+
+        var events = commandCenter.GetRecentSourceNotifications("Plex", lastPlexDeliveredAt, 10);
+        if (events.Count == 0) return;
+
+        var message = string.Join("\n", events.Select(item => $"{item.Title}: {item.Message}".Trim(' ', ':')));
+        await PostToNtfyAsync(configuration, message, "HomeDashboard activity", cancellationToken);
+        lastPlexDeliveredAt = events[^1].CreatedAt;
+    }
+
+    private async Task PostToNtfyAsync(NtfyConfiguration configuration, string message, string title, CancellationToken cancellationToken)
+    {
+        var client = clients.CreateClient("push-alerts");
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(configuration.BaseUrl), configuration.Topic))
+        {
+            Content = new StringContent(message, Encoding.UTF8, "text/plain")
+        };
+        request.Headers.TryAddWithoutValidation("X-Title", title);
+        using var response = await client.SendAsync(request, cancellationToken);
+        response.EnsureSuccessStatusCode();
+    }
+
     private async Task PushAsync(CancellationToken cancellationToken)
     {
         var configuration = commandCenter.GetNtfyConfiguration();
@@ -51,14 +82,7 @@ public sealed class PushAlertService(
         }
         if (notice == lastNotice) return;
 
-        var client = clients.CreateClient("push-alerts");
-        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(configuration.BaseUrl), configuration.Topic))
-        {
-            Content = new StringContent(notice, Encoding.UTF8, "text/plain")
-        };
-        request.Headers.TryAddWithoutValidation("X-Title", "HomeDashboard alerts");
-        using var response = await client.SendAsync(request, cancellationToken);
-        response.EnsureSuccessStatusCode();
+        await PostToNtfyAsync(configuration, notice, "HomeDashboard alerts", cancellationToken);
         lastNotice = notice;
         logger.LogInformation("Pushed an alert notice to ntfy topic {Topic}.", configuration.Topic);
     }

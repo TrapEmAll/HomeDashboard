@@ -156,6 +156,10 @@ function Assert-SourceConsistency {
     }
 }
 
+function Remove-ScheduledUpdateTask {
+    schtasks /Delete /TN "HomeDashboard-Update" /F 2>$null | Out-Null
+}
+
 Assert-Administrator
 
 $sourceRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
@@ -164,8 +168,19 @@ $installScript = Join-Path $sourceRoot "outputs/HomeDashboard-Windows/tools/inst
 $apiOutput = Join-Path $sourceRoot "outputs/HomeDashboard-Windows/api"
 $agentOutput = Join-Path $sourceRoot "outputs/HomeDashboard-Windows/agent"
 
-if (-not (Test-Path $publishScript)) {
-    throw "This updater must be run from a HomeDashboard source checkout or source zip."
+# Package mode: the installed package tools directory has no publish script or source
+# tree, so it updates by swapping in a packaged release zip instead of rebuilding.
+$packageMode = -not (Test-Path $publishScript)
+$packageZipName = "HomeDashboard-Windows.zip"
+$zipUrl = if ($packageMode) {
+    if ($Tag) { "https://github.com/$Repository/releases/download/$Tag/$packageZipName" }
+    else { "https://github.com/$Repository/releases/latest/download/$packageZipName" }
+}
+elseif ($Tag) {
+    "https://github.com/$Repository/archive/refs/tags/$Tag.zip"
+}
+else {
+    "https://github.com/$Repository/archive/refs/heads/$Branch.zip"
 }
 
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) "HomeDashboard-update-$([Guid]::NewGuid().ToString('n'))"
@@ -205,10 +220,26 @@ try {
         throw "Downloaded archive did not contain a source folder."
     }
 
-    Assert-SourceConsistency $downloadedRoot.FullName
-    Write-Host "Updating source files..."
-    Sync-SourceTree $downloadedRoot.FullName $sourceRoot
-    Assert-SourceConsistency $sourceRoot
+    if ($packageMode) {
+        $packagedApi = Join-Path $downloadedRoot.FullName "api"
+        $packagedAgent = Join-Path $downloadedRoot.FullName "agent"
+        if (-not (Test-Path (Join-Path $packagedApi "HomeDashboard.Api.exe")) -or
+            -not (Test-Path (Join-Path $packagedAgent "HomeDashboard.Agent.exe"))) {
+            throw "The downloaded release package did not contain the API and agent executables."
+        }
+
+        Write-Host "Installing the downloaded release package..."
+        Sync-SourceTree $packagedApi $apiOutput
+        Sync-SourceTree $packagedAgent $agentOutput
+        Sync-SourceTree (Join-Path $downloadedRoot.FullName "tools") (Join-Path $sourceRoot "outputs/HomeDashboard-Windows/tools")
+        Restore-UserState $sourceRoot $apiOutput $agentOutput $backupRoot
+    }
+    else {
+        Assert-SourceConsistency $downloadedRoot.FullName
+        Write-Host "Updating source files..."
+        Sync-SourceTree $downloadedRoot.FullName $sourceRoot
+        Assert-SourceConsistency $sourceRoot
+    }
 
     Write-Host "Recording source revision..."
     try {
@@ -234,19 +265,25 @@ try {
         Write-Warning "The source revision could not be read from GitHub; marking this build as unknown."
         $buildInfo = [pscustomobject]@{ repository = $Repository; branch = $Branch; revision = "unknown"; builtAtUtc = (Get-Date).ToUniversalTime().ToString("o") }
     }
-    Set-Content -LiteralPath (Join-Path $sourceRoot "build-info.json") -Value ($buildInfo | ConvertTo-Json -Compress) -Encoding UTF8
-
-    Write-Host "Publishing Windows package..."
-    & $publishScript -SelfContained:$SelfContained
-
-    Restore-UserState $sourceRoot $apiOutput $agentOutput $backupRoot
-
-    if (-not (Test-Path $installScript)) {
-        throw "Packaged installer was not created at '$installScript'."
+    if ($packageMode) {
+        # The release zip carries build-info.json stamped by CI; nothing to rebuild here.
+        Write-Host "Package updated from $zipUrl."
     }
+    else {
+        Set-Content -LiteralPath (Join-Path $sourceRoot "build-info.json") -Value ($buildInfo | ConvertTo-Json -Compress) -Encoding UTF8
 
-    Write-Host "Reinstalling Windows services..."
-    & $installScript -Port $Port -SkipPublish
+        Write-Host "Publishing Windows package..."
+        & $publishScript -SelfContained:$SelfContained
+
+        Restore-UserState $sourceRoot $apiOutput $agentOutput $backupRoot
+
+        if (-not (Test-Path $installScript)) {
+            throw "Packaged installer was not created at '$installScript'."
+        }
+
+        Write-Host "Reinstalling Windows services..."
+        & $installScript -Port $Port -SkipPublish
+    }
 
     if (-not $NoStart) {
         Start-ExistingService $ApiServiceName
@@ -277,8 +314,4 @@ catch {
 finally {
     Remove-Item $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
     Remove-ScheduledUpdateTask
-}
-
-function Remove-ScheduledUpdateTask {
-    schtasks /Delete /TN "HomeDashboard-Update" /F 2>$null | Out-Null
 }

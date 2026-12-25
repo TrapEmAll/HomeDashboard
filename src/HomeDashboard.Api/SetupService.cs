@@ -72,8 +72,8 @@ public sealed class SetupService(
             }
         };
 
-        // Merge into the existing local file so sections saved elsewhere (Update, quiet
-        // hours, TOTP enrollment) survive a settings save.
+        // First-run setup legitimately rewrites Security from the request; the merge keeps
+        // unrelated keys such as TOTP enrollment.
         var settingsNode = JsonSerializer.SerializeToNode(settings, SerializerOptions)!;
         var root = File.Exists(LocalSettingsPath.FilePath)
             ? JsonNode.Parse(await File.ReadAllTextAsync(LocalSettingsPath.FilePath, cancellationToken))
@@ -185,11 +185,24 @@ public sealed class SetupService(
         };
 
         // Merge into the existing local file so sections saved elsewhere (Update, quiet
-        // hours, TOTP enrollment) survive a settings save.
+        // hours, TOTP enrollment) survive a settings save. Security values come from the
+        // options bound at startup, so keys the file has changed since (rotated
+        // credentials) are pruned from the save instead of overwriting the rotation.
         var settingsNode = JsonSerializer.SerializeToNode(settings, SerializerOptions)!;
         var root = File.Exists(LocalSettingsPath.FilePath)
             ? JsonNode.Parse(await File.ReadAllTextAsync(LocalSettingsPath.FilePath, cancellationToken))
             : null;
+        if (root?["Security"] is System.Text.Json.Nodes.JsonObject existingSecurity
+            && settingsNode["Security"] is System.Text.Json.Nodes.JsonObject incomingSecurity)
+        {
+            foreach (var key in incomingSecurity.ToArray())
+            {
+                if (existingSecurity[key.Key] is { } current && !System.Text.Json.Nodes.JsonNode.DeepEquals(current, key.Value))
+                {
+                    incomingSecurity.Remove(key.Key);
+                }
+            }
+        }
         root = LocalSettingsPath.MergeSections(root, settingsNode);
         await settingsWriter.WriteAsync(root.ToJsonString(), cancellationToken);
         if (agentSettingsWriter is not null && !string.IsNullOrWhiteSpace(security.AgentApiKey))
@@ -315,12 +328,24 @@ public static class LocalSettingsPath
 
     public static string FilePath => Path.Combine(Directory, "appsettings.Local.json");
 
-    /// <summary>Replaces Security/Dashboard in an existing document while keeping every other section (Update, etc.).</summary>
+    /// <summary>
+    /// Upserts the keys of every section present in the settings document into the existing
+    /// one, so values written between saves (rotated credentials, TOTP enrollment, the
+    /// Update section, quiet hours) survive. Unwritten keys are never replaced.
+    /// </summary>
     internal static JsonNode MergeSections(JsonNode? existing, JsonNode settings)
     {
         var root = existing ?? new JsonObject();
-        root["Security"] = settings["Security"]!.DeepClone();
-        root["Dashboard"] = settings["Dashboard"]!.DeepClone();
+        foreach (var section in settings.AsObject())
+        {
+            if (section.Value is not JsonObject incomingSection) continue;
+            var target = root[section.Key] as JsonObject ?? new JsonObject();
+            foreach (var key in incomingSection)
+            {
+                target[key.Key] = key.Value?.DeepClone();
+            }
+            root[section.Key] = target;
+        }
         return root;
     }
 }

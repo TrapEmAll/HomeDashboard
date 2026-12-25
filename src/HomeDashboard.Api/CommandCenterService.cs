@@ -29,6 +29,7 @@ public interface ICommandCenterService
     void Restore(CommandCenterArchive archive);
     DiscordBotConfiguration? GetDiscordConfiguration();
     NtfyConfiguration? GetNtfyConfiguration();
+    IReadOnlyList<CommandCenterNotification> GetRecentSourceNotifications(string source, DateTimeOffset? after, int limit);
     void SetIntegrationConnection(string id, bool connected, string status);
 }
 
@@ -41,9 +42,10 @@ public sealed record DiscordBotConfiguration(
     IReadOnlyDictionary<ulong, string> ProfileMappings,
     ulong BriefingChannelId,
     TimeOnly BriefingTime,
-    bool AlertNotifications);
+    bool AlertNotifications,
+    bool PlexNotifications);
 
-public sealed record NtfyConfiguration(string BaseUrl, string Topic);
+public sealed record NtfyConfiguration(string BaseUrl, string Topic, bool PlexNotifications);
 
 public sealed class CommandCenterService : ICommandCenterService
 {
@@ -481,7 +483,8 @@ public sealed class CommandCenterService : ICommandCenterService
                 ParseProfileMappings(integration.Settings.GetValueOrDefault("profileMappings")),
                 ulong.TryParse(integration.Settings.GetValueOrDefault("briefingChannelId"), out var briefingChannelId) ? briefingChannelId : 0,
                 TimeOnly.TryParse(integration.Settings.GetValueOrDefault("briefingTime"), out var briefingTime) ? briefingTime : new TimeOnly(8, 0),
-                string.Equals(integration.Settings.GetValueOrDefault("alertNotifications"), "true", StringComparison.OrdinalIgnoreCase));
+                string.Equals(integration.Settings.GetValueOrDefault("alertNotifications"), "true", StringComparison.OrdinalIgnoreCase),
+                string.Equals(integration.Settings.GetValueOrDefault("plexNotifications"), "true", StringComparison.OrdinalIgnoreCase));
         }
     }
 
@@ -493,7 +496,21 @@ public sealed class CommandCenterService : ICommandCenterService
             var topic = integration?.Settings.GetValueOrDefault("topic")?.Trim();
             if (integration is null || string.IsNullOrWhiteSpace(topic)) return null;
             var baseUrl = string.IsNullOrWhiteSpace(integration.BaseUrl) ? "https://ntfy.sh" : integration.BaseUrl!.Trim().TrimEnd('/');
-            return new NtfyConfiguration(baseUrl, topic!);
+            return new NtfyConfiguration(baseUrl, topic!,
+                string.Equals(integration.Settings.GetValueOrDefault("plexNotifications"), "true", StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    public IReadOnlyList<CommandCenterNotification> GetRecentSourceNotifications(string source, DateTimeOffset? after, int limit)
+    {
+        lock (gate)
+        {
+            return state.Inbox
+                .Where(item => item.Source.Equals(source, StringComparison.OrdinalIgnoreCase)
+                    && (after is null || item.CreatedAt > after.Value))
+                .OrderBy(item => item.CreatedAt)
+                .Take(Math.Max(1, limit))
+                .ToArray();
         }
     }
 

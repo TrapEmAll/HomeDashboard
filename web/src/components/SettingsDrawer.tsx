@@ -225,40 +225,37 @@ export function SettingsDrawer({ settings, saving, error, onClose, onSave }: Pro
         </div>
 
         {tab === "security" ? (
-          <form
-            className="settings-security"
-            onSubmit={async (event) => {
-              event.preventDefault();
-              setCredentialsSaving(true);
-              setCredentialsError(null);
-              setCredentialsMessage(null);
-              try {
-                const result = await rotateCredentials({
-                  dashboardPassword: newPassword || null,
-                  dashboardApiKey: newDashboardKey || null,
-                  agentApiKey: newAgentKey || null
-                });
-                setCredentialsMessage(result.message);
-                setNewPassword("");
-                setNewDashboardKey("");
-                setNewAgentKey("");
-              } catch (ex) {
-                setCredentialsError(ex instanceof Error ? ex.message : "Credentials could not be saved.");
-              } finally {
-                setCredentialsSaving(false);
-              }
-            }}
-          >
+          // Deliberately not a <form>: it must never bubble into the drawer's settings submit.
+          <div className="settings-security">
             <section className="settings-record">
               <div className="settings-record-heading"><div><strong>Credential rotation</strong><span>New values are hashed and written to the API configuration. They take effect after the API restarts.</span></div></div>
               <label><span>New dashboard password</span><input type="password" autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="Leave blank to keep" /></label>
               <label><span>New dashboard API key</span><input type="password" autoComplete="new-password" value={newDashboardKey} onChange={(event) => setNewDashboardKey(event.target.value)} placeholder="Leave blank to keep" /></label>
               <label><span>New agent API key</span><input type="password" autoComplete="new-password" value={newAgentKey} onChange={(event) => setNewAgentKey(event.target.value)} placeholder="Leave blank to keep" /></label>
-              <button className="primary-button" type="submit" disabled={credentialsSaving}><KeyRound size={16} /> {credentialsSaving ? "Saving..." : "Save credentials"}</button>
+              <button className="primary-button" type="button" disabled={credentialsSaving} onClick={async () => {
+                setCredentialsSaving(true);
+                setCredentialsError(null);
+                setCredentialsMessage(null);
+                try {
+                  const result = await rotateCredentials({
+                    dashboardPassword: newPassword || null,
+                    dashboardApiKey: newDashboardKey || null,
+                    agentApiKey: newAgentKey || null
+                  });
+                  setCredentialsMessage(result.message);
+                  setNewPassword("");
+                  setNewDashboardKey("");
+                  setNewAgentKey("");
+                } catch (ex) {
+                  setCredentialsError(ex instanceof Error ? ex.message : "Credentials could not be saved.");
+                } finally {
+                  setCredentialsSaving(false);
+                }
+              }}><KeyRound size={16} /> {credentialsSaving ? "Saving..." : "Save credentials"}</button>
               {credentialsMessage ? <div className="settings-save-state"><CheckCircle2 size={17} /><span>{credentialsMessage}</span></div> : null}
               {credentialsError ? <div className="settings-save-state"><strong>{credentialsError}</strong></div> : null}
             </section>
-          </form>
+          </div>
         ) : null}
 
         <footer className="settings-footer">

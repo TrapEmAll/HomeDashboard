@@ -29,6 +29,26 @@ public sealed class CommandCenterServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task RecentSourceNotificationsFilterBySourceAndTime()
+    {
+        var service = CreateService();
+        service.Ingest(new CommandCenterWebhook("Plex", "playback.started", "alice started Movie", "server-pc"));
+        await Task.Delay(20);
+        var cutoff = DateTimeOffset.UtcNow;
+        service.Ingest(new CommandCenterWebhook("Plex", "playback.started", "bob started Show", "server-pc"));
+        service.Ingest(new CommandCenterWebhook("qBittorrent", "completed", "Torrent finished", "client"));
+
+        var recent = service.GetRecentSourceNotifications("Plex", cutoff, 10);
+
+        Assert.Single(recent);
+        Assert.Equal("bob started Show", recent[0].Title);
+        Assert.DoesNotContain(recent, item => item.Source.Equals("qBittorrent", StringComparison.OrdinalIgnoreCase));
+
+        var allPlex = service.GetRecentSourceNotifications("plex", null, 10);
+        Assert.Equal(2, allPlex.Count); // source matching is case-insensitive
+    }
+
+    [Fact]
     public void NtfyConfigurationReadsTopicAndDefaultsBaseUrl()
     {
         var service = CreateService();

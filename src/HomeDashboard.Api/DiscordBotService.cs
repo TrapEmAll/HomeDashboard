@@ -40,6 +40,8 @@ public sealed class DiscordBotService(
     private DateOnly? lastBriefingDate;
     private string? lastAlertsNotice;
     private DateTimeOffset nextAlertCheckAt = DateTimeOffset.MinValue;
+    private DateTimeOffset lastPlexDeliveredAt = DateTimeOffset.UtcNow;
+    private DateTimeOffset nextPlexCheckAt = DateTimeOffset.MinValue;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -85,6 +87,7 @@ public sealed class DiscordBotService(
                             await PostChannelNoticeAsync(configuration, apiHealth.Notice);
                         await PostScheduledBriefingAsync(configuration, stoppingToken);
                         await PostAlertNotificationsAsync(configuration, stoppingToken);
+                        await PostPlexEventsAsync(configuration, stoppingToken);
                     }
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
@@ -132,6 +135,29 @@ public sealed class DiscordBotService(
             logger.LogWarning(ex, "Discord alert notice could not be prepared.");
         }
     }
+
+    /// <summary>Delivers recent Plex inbox events when the bot is opted in; opt-in only, events keep Info severity in the inbox.</summary>
+    private async Task PostPlexEventsAsync(DiscordBotConfiguration configuration, CancellationToken cancellationToken)
+    {
+        if (!configuration.PlexNotifications) return;
+        if (DateTimeOffset.UtcNow < nextPlexCheckAt) return;
+        nextPlexCheckAt = DateTimeOffset.UtcNow.AddMinutes(Math.Max(5, dashboardOptions.Value.AlertNotifyIntervalMinutes));
+        try
+        {
+            var events = commandCenter.GetRecentSourceNotifications("Plex", lastPlexDeliveredAt, 10);
+            if (events.Count == 0) return;
+            var lines = events.Select(item => $"- **{item.Title}** · {LimitDiscordLine(item.Message)}");
+            await PostChannelNoticeAsync(configuration, LimitMessage("**Plex activity**\n" + string.Join("\n", lines)));
+            lastPlexDeliveredAt = events[^1].CreatedAt;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Discord Plex activity notice could not be posted.");
+        }
+    }
+
+    private static string LimitDiscordLine(string? value)
+        => string.IsNullOrWhiteSpace(value) ? "" : value.Length <= 100 ? value : value[..100] + "…";
 
     private async Task PostScheduledBriefingAsync(DiscordBotConfiguration configuration, CancellationToken cancellationToken)
     {
