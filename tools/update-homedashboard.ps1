@@ -157,20 +157,30 @@ function Assert-SourceConsistency {
 }
 
 function Remove-ScheduledUpdateTask {
-    schtasks /Delete /TN "HomeDashboard-Update" /F 2>$null | Out-Null
+    # Native commands write to stderr even on benign "task not found"; under
+    # $ErrorActionPreference = "Stop" PowerShell turns that into a terminating error
+    # that $ErrorActionPreference reset alone does not cover. Use cmd redirection so
+    # PowerShell never sees the error record.
+    $exists = cmd /c "schtasks /Query /TN HomeDashboard-Update >nul 2>&1 && echo Y"
+    if ("Y" -eq $exists) {
+        cmd /c "schtasks /Delete /TN HomeDashboard-Update /F >nul 2>&1"
+    }
 }
 
 Assert-Administrator
 
-$sourceRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
-$publishScript = Join-Path $sourceRoot "tools/publish-windows.ps1"
-$installScript = Join-Path $sourceRoot "outputs/HomeDashboard-Windows/tools/install-homedashboard.ps1"
-$apiOutput = Join-Path $sourceRoot "outputs/HomeDashboard-Windows/api"
-$agentOutput = Join-Path $sourceRoot "outputs/HomeDashboard-Windows/agent"
-
 # Package mode: the installed package tools directory has no publish script or source
 # tree, so it updates by swapping in a packaged release zip instead of rebuilding.
+$sourceRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
+$publishScript = Join-Path $sourceRoot "tools/publish-windows.ps1"
 $packageMode = -not (Test-Path $publishScript)
+
+# An installed package is rooted at the directory holding tools\ (this script's parent);
+# a source checkout roots everything under outputs\HomeDashboard-Windows instead.
+$packageRoot = if ($packageMode) { $sourceRoot } else { Join-Path $sourceRoot "outputs/HomeDashboard-Windows" }
+$installScript = Join-Path $packageRoot "tools/install-homedashboard.ps1"
+$apiOutput = Join-Path $packageRoot "api"
+$agentOutput = Join-Path $packageRoot "agent"
 $packageZipName = "HomeDashboard-Windows.zip"
 if ($packageMode) {
     $zipUrl = if ($Tag) { "https://github.com/$Repository/releases/download/$Tag/$packageZipName" }
@@ -194,7 +204,7 @@ Set-Content -LiteralPath (Join-Path $backupRoot "BACKUP-INFO.txt") -Value @(
     "HomeDashboard user-state backup"
     "Created: $(Get-Date -Format 'o')"
     "Source: $Repository/$Branch"
-    "Restore by copying package/api and package/agent into outputs/HomeDashboard-Windows."
+    "Restore by copying backup/api and backup/agent into the package root."
 )
 
 try {
@@ -212,7 +222,7 @@ try {
         $downloadedRoot = $topLevel[0]
     }
     elseif ($packageMode -and (Test-Path (Join-Path $extractRoot "api"))) {
-        $downloadedRoot = $extractRoot
+        $downloadedRoot = Get-Item -LiteralPath $extractRoot
     }
     elseif ($topLevel.Count -gt 0) {
         $downloadedRoot = $topLevel[0]
@@ -232,7 +242,7 @@ try {
 
     Write-Host "Saving user configuration and data to $backupRoot..."
     Save-UserState $sourceRoot $apiOutput $agentOutput $backupRoot
-    Save-IfExists (Join-Path $sourceRoot "outputs/HomeDashboard-Windows") $previousPackageRoot
+    Save-IfExists $packageRoot $previousPackageRoot
 
     Stop-ExistingService $ApiServiceName
     Stop-ExistingService $AgentServiceName
@@ -244,7 +254,7 @@ try {
         Write-Host "Installing the downloaded release package..."
         Sync-SourceTree $packagedApi $apiOutput
         Sync-SourceTree $packagedAgent $agentOutput
-        Sync-SourceTree (Join-Path $downloadedRoot.FullName "tools") (Join-Path $sourceRoot "outputs/HomeDashboard-Windows/tools")
+        Sync-SourceTree (Join-Path $downloadedRoot.FullName "tools") (Join-Path $packageRoot "tools")
         Restore-UserState $sourceRoot $apiOutput $agentOutput $backupRoot
     }
     else {
@@ -310,7 +320,7 @@ catch {
     $updateError = $_
     Write-Warning "Update failed. Restoring the previous package and user state."
     try {
-        Restore-IfExists $previousPackageRoot (Join-Path $sourceRoot "outputs/HomeDashboard-Windows")
+        Restore-IfExists $previousPackageRoot $packageRoot
         Restore-UserState $sourceRoot $apiOutput $agentOutput $backupRoot
         if (-not $NoStart) {
             Start-ExistingService $ApiServiceName
