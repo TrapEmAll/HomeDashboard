@@ -1,7 +1,11 @@
 using System.Diagnostics;
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Cryptography.X509Certificates;
 using System.Net.Http.Json;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
@@ -214,7 +218,7 @@ public sealed class DashboardService(
         return merged.Values.OrderBy(service => service.Name).ToArray();
     }
 
-    private static IReadOnlyList<DashboardNotification> BuildNotifications(
+    internal static IReadOnlyList<DashboardNotification> BuildNotifications(
         SystemStats system,
         IReadOnlyList<ServiceCard> services,
         IReadOnlyList<AgentSummary> agents)
@@ -230,6 +234,29 @@ public sealed class DashboardService(
                 $"{service.Name} is {service.Status}",
                 service.StatusMessage ?? "Service needs attention.",
                 now));
+        }
+
+        foreach (var service in services)
+        {
+            var expiryMetric = service.Metrics.FirstOrDefault(metric => metric.Label.Equals("TLS", StringComparison.OrdinalIgnoreCase));
+            if (expiryMetric is null || !DateTimeOffset.TryParseExact(expiryMetric.Value, "yyyy-MM-dd",
+                    CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var expiry))
+            {
+                continue;
+            }
+
+            var remaining = expiry - now;
+            if (remaining <= TimeSpan.FromDays(14))
+            {
+                notifications.Add(new DashboardNotification(
+                    $"cert-{service.Id}",
+                    remaining <= TimeSpan.Zero ? NotificationSeverity.Critical : NotificationSeverity.Warning,
+                    $"{service.Name} TLS certificate {(remaining <= TimeSpan.Zero ? "expired" : "expires soon")}",
+                    remaining <= TimeSpan.Zero
+                        ? $"The certificate expired {-remaining.TotalDays:0} days ago."
+                        : $"The certificate expires in {remaining.TotalDays:0} days.",
+                    now));
+            }
         }
 
         foreach (var disk in system.Disks)
@@ -583,6 +610,15 @@ public sealed class ConfiguredServiceStatusProvider(
         CancellationToken cancellationToken)
     {
         service = NormalizeServiceUris(service);
+        var card = await CheckServiceCoreAsync(client, service, cancellationToken);
+        return await WithCertificateStatusAsync(card, service, cancellationToken);
+    }
+
+    private static async Task<ServiceCard> CheckServiceCoreAsync(
+        HttpClient client,
+        ServiceDefinition service,
+        CancellationToken cancellationToken)
+    {
 
         if (service.Url is not null)
         {
@@ -612,6 +648,51 @@ public sealed class ConfiguredServiceStatusProvider(
         {
             return ToCard(service, ServiceStatus.Offline, ex.Message, []);
         }
+    }
+
+    private static async Task<ServiceCard> WithCertificateStatusAsync(
+        ServiceCard card,
+        ServiceDefinition service,
+        CancellationToken cancellationToken)
+    {
+        var uri = service.HealthUrl ?? service.Url;
+        if (uri is null || uri.Scheme != "https") return card;
+
+        try
+        {
+            var expiry = await GetCertificateExpiryAsync(uri, cancellationToken);
+            if (expiry is null) return card;
+            var metrics = card.Metrics
+                .Where(metric => !metric.Label.Equals("TLS", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            metrics.Add(new ServiceMetric("TLS", expiry.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)));
+            return card with { Metrics = metrics };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Certificate probing must never fail the health check itself.
+            return card;
+        }
+    }
+
+    private static async Task<DateTimeOffset?> GetCertificateExpiryAsync(Uri uri, CancellationToken cancellationToken)
+    {
+        using var tcp = new TcpClient();
+        var connect = tcp.ConnectAsync(uri.Host, uri.Port > 0 ? uri.Port : 443, cancellationToken).AsTask();
+        var completed = await Task.WhenAny(connect, Task.Delay(TimeSpan.FromSeconds(3), cancellationToken));
+        if (completed != connect) return null;
+        await connect;
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(3));
+        await using var stream = new SslStream(tcp.GetStream());
+        await stream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+        {
+            TargetHost = uri.Host,
+            RemoteCertificateValidationCallback = (_, _, _, _) => true
+        }, timeout.Token);
+        var certificate = new X509Certificate2(stream.RemoteCertificate!);
+        return new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(certificate.NotAfter, TimeZoneInfo.Local));
     }
 
     private static async Task<ServiceCard?> TryCheckIntegrationAsync(

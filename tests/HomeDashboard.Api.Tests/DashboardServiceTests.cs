@@ -1,3 +1,4 @@
+using System.Globalization;
 using HomeDashboard.Api;
 using HomeDashboard.Contracts;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -22,6 +23,24 @@ public sealed class DashboardServiceTests
         var next = provider.GetStats();
         Assert.Same(stats.Disks, next.Disks);
         Assert.Same(stats.TopProcesses, next.TopProcesses);
+    }
+
+    [Fact]
+    public void Certificate_expiry_alerts_follow_threshold()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var farFuture = Card(ServiceStatus.Online, "ok") with { Id = "future", Metrics = [new ServiceMetric("TLS", now.AddDays(60).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))] };
+        var expiring = Card(ServiceStatus.Online, "ok") with { Id = "expiring", Metrics = [new ServiceMetric("TLS", now.AddDays(5).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))] };
+        var expired = Card(ServiceStatus.Online, "ok") with { Id = "expired", Metrics = [new ServiceMetric("TLS", now.AddDays(-2).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))] };
+        var services = new[] { farFuture, expiring, expired };
+
+        var notifications = DashboardService.BuildNotifications(
+            new SystemStats("server", 20, 30, [], now), services, []);
+
+        var certAlerts = notifications.Where(item => item.Id.StartsWith("cert-", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(2, certAlerts.Length);
+        Assert.Contains(certAlerts, item => item.Id == "cert-expiring" && item.Severity == NotificationSeverity.Warning);
+        Assert.Contains(certAlerts, item => item.Id == "cert-expired" && item.Severity == NotificationSeverity.Critical);
     }
 
     [Fact]
