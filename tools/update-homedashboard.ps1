@@ -172,15 +172,15 @@ $agentOutput = Join-Path $sourceRoot "outputs/HomeDashboard-Windows/agent"
 # tree, so it updates by swapping in a packaged release zip instead of rebuilding.
 $packageMode = -not (Test-Path $publishScript)
 $packageZipName = "HomeDashboard-Windows.zip"
-$zipUrl = if ($packageMode) {
-    if ($Tag) { "https://github.com/$Repository/releases/download/$Tag/$packageZipName" }
+if ($packageMode) {
+    $zipUrl = if ($Tag) { "https://github.com/$Repository/releases/download/$Tag/$packageZipName" }
     else { "https://github.com/$Repository/releases/latest/download/$packageZipName" }
 }
 elseif ($Tag) {
-    "https://github.com/$Repository/archive/refs/tags/$Tag.zip"
+    $zipUrl = "https://github.com/$Repository/archive/refs/tags/$Tag.zip"
 }
 else {
-    "https://github.com/$Repository/archive/refs/heads/$Branch.zip"
+    $zipUrl = "https://github.com/$Repository/archive/refs/heads/$Branch.zip"
 }
 
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) "HomeDashboard-update-$([Guid]::NewGuid().ToString('n'))"
@@ -188,12 +188,6 @@ $downloadZip = Join-Path $tempRoot "source.zip"
 $extractRoot = Join-Path $tempRoot "extract"
 $previousPackageRoot = Join-Path $tempRoot "previous-package"
 $backupRoot = Join-Path $sourceRoot "backups/HomeDashboard-update-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
-$zipUrl = if ($Tag) {
-    "https://github.com/$Repository/archive/refs/tags/$Tag.zip"
-}
-else {
-    "https://github.com/$Repository/archive/refs/heads/$Branch.zip"
-}
 
 New-Item -ItemType Directory -Path $tempRoot, $extractRoot, $backupRoot -Force | Out-Null
 Set-Content -LiteralPath (Join-Path $backupRoot "BACKUP-INFO.txt") -Value @(
@@ -204,20 +198,27 @@ Set-Content -LiteralPath (Join-Path $backupRoot "BACKUP-INFO.txt") -Value @(
 )
 
 try {
-    Write-Host "Saving user configuration and data to $backupRoot..."
-    Save-UserState $sourceRoot $apiOutput $agentOutput $backupRoot
-    Save-IfExists (Join-Path $sourceRoot "outputs/HomeDashboard-Windows") $previousPackageRoot
-
-    Stop-ExistingService $ApiServiceName
-    Stop-ExistingService $AgentServiceName
-
+    # Download and validate before touching the running services: a bad URL or a
+    # corrupt archive must never take the dashboard down.
     Write-Host "Downloading $zipUrl..."
+    New-Item -ItemType Directory -Path $tempRoot, $extractRoot -Force | Out-Null
     Invoke-WebRequest -Uri $zipUrl -OutFile $downloadZip
     Expand-Archive -Path $downloadZip -DestinationPath $extractRoot -Force
 
-    $downloadedRoot = Get-ChildItem -Path $extractRoot -Directory | Select-Object -First 1
-    if ($null -eq $downloadedRoot) {
-        throw "Downloaded archive did not contain a source folder."
+    # The release package is zipped from the package root (api/, agent/, tools/ at
+    # archive root); source archives carry a single top-level directory instead.
+    $topLevel = @(Get-ChildItem -Path $extractRoot | Where-Object { $_.PSIsContainer })
+    if ($topLevel.Count -eq 1 -and $topLevel[0].Name -like "HomeDashboard-*") {
+        $downloadedRoot = $topLevel[0]
+    }
+    elseif ($packageMode -and (Test-Path (Join-Path $extractRoot "api"))) {
+        $downloadedRoot = $extractRoot
+    }
+    elseif ($topLevel.Count -gt 0) {
+        $downloadedRoot = $topLevel[0]
+    }
+    else {
+        throw "Downloaded archive did not contain a usable folder."
     }
 
     if ($packageMode) {
@@ -227,6 +228,18 @@ try {
             -not (Test-Path (Join-Path $packagedAgent "HomeDashboard.Agent.exe"))) {
             throw "The downloaded release package did not contain the API and agent executables."
         }
+    }
+
+    Write-Host "Saving user configuration and data to $backupRoot..."
+    Save-UserState $sourceRoot $apiOutput $agentOutput $backupRoot
+    Save-IfExists (Join-Path $sourceRoot "outputs/HomeDashboard-Windows") $previousPackageRoot
+
+    Stop-ExistingService $ApiServiceName
+    Stop-ExistingService $AgentServiceName
+
+    if ($packageMode) {
+        $packagedApi = Join-Path $downloadedRoot.FullName "api"
+        $packagedAgent = Join-Path $downloadedRoot.FullName "agent"
 
         Write-Host "Installing the downloaded release package..."
         Sync-SourceTree $packagedApi $apiOutput
