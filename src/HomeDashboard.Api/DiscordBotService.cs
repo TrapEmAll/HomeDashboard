@@ -38,6 +38,8 @@ public sealed class DiscordBotService(
     private string? activeFingerprint;
     private string? registeredCommandFingerprint;
     private DateOnly? lastBriefingDate;
+    private string? lastAlertsNotice;
+    private DateTimeOffset nextAlertCheckAt = DateTimeOffset.MinValue;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -80,8 +82,9 @@ public sealed class DiscordBotService(
                     {
                         var apiHealth = await CheckApiHealthAsync(stoppingToken);
                         if (apiHealth.Notice is not null)
-                            await PostApiHealthNoticeAsync(configuration, apiHealth.Notice);
+                            await PostChannelNoticeAsync(configuration, apiHealth.Notice);
                         await PostScheduledBriefingAsync(configuration, stoppingToken);
+                        await PostAlertNotificationsAsync(configuration, stoppingToken);
                     }
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
@@ -102,6 +105,26 @@ public sealed class DiscordBotService(
     {
         await DisconnectAsync();
         await base.StopAsync(cancellationToken);
+    }
+
+    /// <summary>Pushes newly observed dashboard alerts to the briefing channel when the bot is configured to do so.</summary>
+    private async Task PostAlertNotificationsAsync(DiscordBotConfiguration configuration, CancellationToken cancellationToken)
+    {
+        if (!configuration.AlertNotifications) return;
+        if (DateTimeOffset.UtcNow < nextAlertCheckAt) return;
+        nextAlertCheckAt = DateTimeOffset.UtcNow.AddMinutes(Math.Max(5, dashboardOptions.Value.DiscordAlertNotifyIntervalMinutes));
+        try
+        {
+            var notice = await router.GetAlertsNoticeAsync(cancellationToken);
+            if (notice is null || notice == lastAlertsNotice) return;
+            await PostChannelNoticeAsync(configuration, notice);
+            lastAlertsNotice = notice;
+            RecordDiscordAudit(AuditEventType.DiscordAlertNotice, "Discord alert notice posted.", true);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Discord alert notice could not be prepared.");
+        }
     }
 
     private async Task PostScheduledBriefingAsync(DiscordBotConfiguration configuration, CancellationToken cancellationToken)
@@ -297,7 +320,7 @@ public sealed class DiscordBotService(
         => auditStore.AddAuditEvent(new AuditEvent(Guid.NewGuid().ToString("n"), type, message,
             null, null, "discord", DateTimeOffset.UtcNow, null, succeeded));
 
-    private async Task PostApiHealthNoticeAsync(DiscordBotConfiguration configuration, string notice)
+    private async Task PostChannelNoticeAsync(DiscordBotConfiguration configuration, string notice)
     {
         var channelIds = configuration.BriefingChannelId != 0
             ? new[] { configuration.BriefingChannelId }

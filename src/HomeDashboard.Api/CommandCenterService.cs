@@ -39,7 +39,8 @@ public sealed record DiscordBotConfiguration(
     IReadOnlySet<ulong> AllowedGuildIds,
     IReadOnlyDictionary<ulong, string> ProfileMappings,
     ulong BriefingChannelId,
-    TimeOnly BriefingTime);
+    TimeOnly BriefingTime,
+    bool AlertNotifications);
 
 public sealed class CommandCenterService : ICommandCenterService
 {
@@ -476,7 +477,8 @@ public sealed class CommandCenterService : ICommandCenterService
                 ParseIds(integration.Settings.GetValueOrDefault("allowedGuildIds")),
                 ParseProfileMappings(integration.Settings.GetValueOrDefault("profileMappings")),
                 ulong.TryParse(integration.Settings.GetValueOrDefault("briefingChannelId"), out var briefingChannelId) ? briefingChannelId : 0,
-                TimeOnly.TryParse(integration.Settings.GetValueOrDefault("briefingTime"), out var briefingTime) ? briefingTime : new TimeOnly(8, 0));
+                TimeOnly.TryParse(integration.Settings.GetValueOrDefault("briefingTime"), out var briefingTime) ? briefingTime : new TimeOnly(8, 0),
+                string.Equals(integration.Settings.GetValueOrDefault("alertNotifications"), "true", StringComparison.OrdinalIgnoreCase));
         }
     }
 

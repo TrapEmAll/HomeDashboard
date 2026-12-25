@@ -1,4 +1,4 @@
-import type { AgentHistoryPoint, ArrCommandAction, ArrCommandResult, AuditEvent, DashboardNotification, DashboardSettings, DashboardSnapshot, DownloadControlAction, MaintenanceWindow, NewsContentKind, NewsItem, OperationsSnapshot, OpmlImportPreview, ServiceCard, ServiceDiscoveryResult, ServiceKind, ServiceMetric, ServiceStatus, SetupRequest, SetupStatus, SystemStats, UpdateDashboardSettingsRequest } from "../types/dashboard";
+import type { AgentHistoryPoint, ArrCommandAction, ArrCommandResult, AuditEvent, DashboardNotification, DashboardSettings, DashboardSnapshot, DownloadControlAction, HomeUpdateStatus, MaintenanceWindow, NewsContentKind, NewsItem, OperationsSnapshot, OpmlImportPreview, ServiceCard, ServiceDiscoveryResult, ServiceKind, ServiceMetric, ServiceStatus, SetupRequest, SetupStatus, SystemStats, UpdateDashboardSettingsRequest } from "../types/dashboard";
 import type { AssistantResponse, CommandCenterActionRequest, CommandCenterActionResult, CommandCenterBatchRequest, CommandCenterItemRequest, CommandCenterSnapshot, FileWorkspaceEntry, IntegrationStatus, SearchResult, SystemLogEntry } from "../types/commandCenter";
 
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL ?? "";
@@ -81,6 +81,16 @@ export function getDashboard(): Promise<DashboardSnapshot> {
     })
     .finally(() => { dashboardRequest = null; });
   return dashboardRequest;
+}
+
+export async function getUpdateStatus(): Promise<HomeUpdateStatus> {
+  const response = await fetch(`${apiBaseUrl}/api/update`, { credentials: "include" });
+  return readJson<HomeUpdateStatus>(response);
+}
+
+export async function applyUpdate(): Promise<HomeUpdateStatus> {
+  const response = await fetch(`${apiBaseUrl}/api/update/apply`, { method: "POST", credentials: "include" });
+  return readJson<HomeUpdateStatus>(response);
 }
 
 export async function getDashboardSettings(): Promise<DashboardSettings> {

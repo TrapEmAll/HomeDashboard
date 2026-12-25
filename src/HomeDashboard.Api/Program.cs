@@ -77,6 +77,15 @@ builder.Services.AddSingleton<IOpmlImportService, OpmlImportService>();
 builder.Services.AddSingleton<IOperationsService, OperationsService>();
 builder.Services.AddSingleton<IArrMediaRequestService, ArrMediaRequestService>();
 builder.Services.AddSingleton<ICommandCenterService, CommandCenterService>();
+builder.Services.AddHttpClient("update-check", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(15);
+    // GitHub rejects API requests without a User-Agent.
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("HomeDashboard-Updater");
+});
+builder.Services.AddSingleton<UpdateService>();
+builder.Services.AddSingleton<IUpdateService>(provider => provider.GetRequiredService<UpdateService>());
+builder.Services.AddHostedService(provider => provider.GetRequiredService<UpdateService>());
 builder.Services.AddSingleton<DiscordCommandProcessor>();
 builder.Services.AddSingleton<DiscordCommandRouter>();
 builder.Services.AddHostedService<DiscordBotService>();
@@ -161,6 +170,16 @@ app.MapPost("/auth/logout", (IBrowserSessionStore sessions, IOptions<DashboardSe
 });
 app.MapGet("/auth/session", (IBrowserSessionStore sessions, IOptions<DashboardSecurityOptions> options, HttpContext context)
     => Results.Ok(sessions.Get(context.Request.Cookies[options.Value.SessionCookieName])));
+app.MapGet("/api/update", (IUpdateService update) => Results.Ok(update.GetStatus()));
+app.MapPost("/api/update/apply", (IUpdateService update, IAgentCommandStore auditStore) =>
+{
+    var result = update.Apply();
+    var succeeded = result.InitiatedError is null;
+    auditStore.AddAuditEvent(new AuditEvent(Guid.NewGuid().ToString("n"), AuditEventType.UpdateInitiated,
+        succeeded ? "In-app update started; the elevated updater was launched." : $"In-app update failed to start: {result.InitiatedError}",
+        null, null, "dashboard", DateTimeOffset.UtcNow, null, succeeded));
+    return Results.Ok(result);
+});
 app.MapGet("/api/dashboard", async (IDashboardService dashboard, CancellationToken cancellationToken)
     => Results.Ok(await dashboard.GetSnapshotAsync(cancellationToken)));
 app.MapGet("/api/settings", (ISetupService setup) => Results.Ok(setup.GetSettings()));

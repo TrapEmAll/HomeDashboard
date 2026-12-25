@@ -256,6 +256,13 @@ public sealed class DiscordCommandRouter(
 
     private async Task<CommandCenterActionResult> AlertsAsync(CancellationToken cancellationToken)
     {
+        var message = await GetAlertsNoticeAsync(cancellationToken);
+        return new CommandCenterActionResult(true, message ?? "No alerts need attention.");
+    }
+
+    /// <summary>Renders every open dashboard and inbox alert; null when nothing needs attention.</summary>
+    public async Task<string?> GetAlertsNoticeAsync(CancellationToken cancellationToken)
+    {
         var dashboardAlerts = dashboard is null
             ? []
             : (await dashboard.GetSnapshotAsync(cancellationToken)).Notifications
@@ -265,9 +272,9 @@ public sealed class DiscordCommandRouter(
             .Where(item => !item.Acknowledged && item.Severity != NotificationSeverity.Info)
             .Select(item => $"- **{item.Title}** · {item.Severity}: {Short(item.Message, 100)}");
         var lines = dashboardAlerts.Concat(commandAlerts).Take(15).ToArray();
-        return new CommandCenterActionResult(true, lines.Length == 0
-            ? "No alerts need attention."
-            : FitDiscordMessage(["**Alerts needing attention**", string.Join("\n", lines)]));
+        return lines.Length == 0
+            ? null
+            : FitDiscordMessage(["**Alerts needing attention**", string.Join("\n", lines)]);
     }
 
     private CommandCenterActionResult CommandsAsync()

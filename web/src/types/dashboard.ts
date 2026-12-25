@@ -412,6 +412,17 @@ export interface UpdateSummary {
   latestVersion?: string | null;
 }
 
+export interface HomeUpdateStatus {
+  updateAvailable: boolean;
+  currentRevision: string;
+  latestRevision?: string | null;
+  latestCommitAt?: string | null;
+  checkedAt?: string | null;
+  error?: string | null;
+  initiatedAt?: string | null;
+  initiatedError?: string | null;
+}
+
 export interface DiscoveredService {
   id: string;
   name: string;

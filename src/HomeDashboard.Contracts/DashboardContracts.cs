@@ -245,7 +245,9 @@ public enum AuditEventType
     DiscordCommandCompleted,
     DiscordRateLimitRejected,
     DiscordGatewayReconnect,
-    DiscordApiOutage
+    DiscordApiOutage,
+    DiscordAlertNotice,
+    UpdateInitiated
 }
 
 public sealed record SetupStatus(
