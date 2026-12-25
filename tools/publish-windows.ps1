@@ -141,6 +141,14 @@ $buildInfo = $null
 if (Test-Path $buildInfoPath) {
     $buildInfo = Get-Content $buildInfoPath -Raw | ConvertFrom-Json
 }
+elseif ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME.StartsWith("v")) {
+    $buildInfo = [pscustomobject]@{
+        repository = "TrapEmAll/HomeDashboard"
+        branch = $env:GITHUB_REF_NAME
+        revision = $env:GITHUB_REF_NAME
+        builtAtUtc = (Get-Date).ToUniversalTime().ToString("o")
+    }
+}
 elseif (Test-Path (Join-Path $repoRoot ".git")) {
     $revision = (& git -C $repoRoot rev-parse HEAD 2>$null)
     $commitDate = (& git -C $repoRoot log -1 --format=%cI 2>$null)

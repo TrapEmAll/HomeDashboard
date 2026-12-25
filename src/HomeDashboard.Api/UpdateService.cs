@@ -25,7 +25,8 @@ public sealed record UpdateStatus(
     DateTimeOffset? CheckedAt,
     string? Error,
     DateTimeOffset? InitiatedAt,
-    string? InitiatedError);
+    string? InitiatedError,
+    bool LatestIsTag = false);
 
 public interface IUpdateService
 {
@@ -59,16 +60,39 @@ public sealed class UpdateService(
         try
         {
             var client = clients.CreateClient("update-check");
-            using var response = await client.GetAsync(
-                $"https://api.github.com/repos/{config.Repository}/commits/{config.Branch}", cancellationToken);
-            response.EnsureSuccessStatusCode();
-            var payload = await response.Content.ReadFromJsonAsync<GitHubCommit>(JsonOptions, cancellationToken)
-                ?? throw new InvalidOperationException("The GitHub response did not contain a commit.");
-            var latest = payload.Sha;
-            var commitAt = payload.Commit?.Committer?.Date;
+            string? latest;
+            DateTimeOffset? publishedAt;
+            var isTag = false;
+            using var releaseResponse = await client.GetAsync(
+                $"https://api.github.com/repos/{config.Repository}/releases/latest", cancellationToken);
+            if (releaseResponse.IsSuccessStatusCode)
+            {
+                var release = await releaseResponse.Content.ReadFromJsonAsync<GitHubRelease>(JsonOptions, cancellationToken)
+                    ?? throw new InvalidOperationException("The GitHub response did not contain a release.");
+                latest = release.TagName;
+                publishedAt = release.PublishedAt;
+                isTag = true;
+            }
+            else if (releaseResponse.StatusCode == System.Net.HttpStatusCode.NotFound)
+            {
+                // No published releases yet; fall back to the head of the configured branch.
+                using var response = await client.GetAsync(
+                    $"https://api.github.com/repos/{config.Repository}/commits/{config.Branch}", cancellationToken);
+                response.EnsureSuccessStatusCode();
+                var payload = await response.Content.ReadFromJsonAsync<GitHubCommit>(JsonOptions, cancellationToken)
+                    ?? throw new InvalidOperationException("The GitHub response did not contain a commit.");
+                latest = payload.Sha;
+                publishedAt = payload.Commit?.Committer?.Date;
+            }
+            else
+            {
+                releaseResponse.EnsureSuccessStatusCode();
+                throw new InvalidOperationException($"GitHub returned {(int)releaseResponse.StatusCode}.");
+            }
+
             next = new UpdateStatus(
                 latest is not null && !string.Equals(current.Revision, latest, StringComparison.OrdinalIgnoreCase),
-                current.Revision, latest, commitAt, DateTimeOffset.UtcNow, null, status.InitiatedAt, status.InitiatedError);
+                current.Revision, latest, publishedAt, DateTimeOffset.UtcNow, null, status.InitiatedAt, status.InitiatedError, isTag);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -101,6 +125,10 @@ public sealed class UpdateService(
         try
         {
             var arguments = $"-NoProfile -ExecutionPolicy Bypass -File \"{updater}\" -Repository \"{config.Repository}\" -Branch \"{config.Branch}\"";
+            if (status.LatestIsTag && status.LatestRevision is not null)
+            {
+                arguments += $" -Tag \"{status.LatestRevision}\"";
+            }
             Process.Start(new ProcessStartInfo("powershell.exe", arguments) { UseShellExecute = true, Verb = "runas" });
             logger.LogInformation("Launched the elevated HomeDashboard updater from {Updater}.", updater);
             var initiated = status with { InitiatedAt = DateTimeOffset.UtcNow, InitiatedError = null };
@@ -183,6 +211,10 @@ public sealed class UpdateService(
 
         return null;
     }
+
+    private sealed record GitHubRelease(
+        [property: System.Text.Json.Serialization.JsonPropertyName("tag_name")] string? TagName,
+        [property: System.Text.Json.Serialization.JsonPropertyName("published_at")] DateTimeOffset? PublishedAt);
 
     private sealed record GitHubCommit(string? Sha, GitHubCommitDetails? Commit);
 

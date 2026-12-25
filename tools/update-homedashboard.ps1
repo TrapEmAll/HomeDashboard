@@ -1,6 +1,7 @@
 param(
     [string]$Repository = "TrapEmAll/HomeDashboard",
     [string]$Branch = "main",
+    [string]$Tag = "",
     [string]$Port = "5000",
     [string]$ApiServiceName = "HomeDashboard.Api",
     [string]$AgentServiceName = "HomeDashboard.Agent",
@@ -172,7 +173,12 @@ $downloadZip = Join-Path $tempRoot "source.zip"
 $extractRoot = Join-Path $tempRoot "extract"
 $previousPackageRoot = Join-Path $tempRoot "previous-package"
 $backupRoot = Join-Path $sourceRoot "backups/HomeDashboard-update-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
-$zipUrl = "https://github.com/$Repository/archive/refs/heads/$Branch.zip"
+$zipUrl = if ($Tag) {
+    "https://github.com/$Repository/archive/refs/tags/$Tag.zip"
+}
+else {
+    "https://github.com/$Repository/archive/refs/heads/$Branch.zip"
+}
 
 New-Item -ItemType Directory -Path $tempRoot, $extractRoot, $backupRoot -Force | Out-Null
 Set-Content -LiteralPath (Join-Path $backupRoot "BACKUP-INFO.txt") -Value @(
@@ -206,12 +212,22 @@ try {
 
     Write-Host "Recording source revision..."
     try {
-        $headCommit = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repository/commits/$Branch" -Headers @{ "User-Agent" = "HomeDashboard-Updater" }
-        $buildInfo = [pscustomobject]@{
-            repository = $Repository
-            branch = $Branch
-            revision = [string]$headCommit.sha
-            builtAtUtc = [DateTimeOffset]::Parse([string]$headCommit.commit.committer.date).UtcDateTime.ToString("o")
+        if ($Tag) {
+            $buildInfo = [pscustomobject]@{
+                repository = $Repository
+                branch = $Tag
+                revision = $Tag
+                builtAtUtc = (Get-Date).ToUniversalTime().ToString("o")
+            }
+        }
+        else {
+            $headCommit = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repository/commits/$Branch" -Headers @{ "User-Agent" = "HomeDashboard-Updater" }
+            $buildInfo = [pscustomobject]@{
+                repository = $Repository
+                branch = $Branch
+                revision = [string]$headCommit.sha
+                builtAtUtc = [DateTimeOffset]::Parse([string]$headCommit.commit.committer.date).UtcDateTime.ToString("o")
+            }
         }
     }
     catch {
