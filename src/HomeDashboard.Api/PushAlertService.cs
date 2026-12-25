@@ -43,7 +43,13 @@ public sealed class PushAlertService(
         var configuration = commandCenter.GetNtfyConfiguration();
         if (configuration is null) return;
         var notice = await router.GetAlertsNoticeAsync(cancellationToken);
-        if (notice is null || notice == lastNotice) return;
+        if (notice is null)
+        {
+            // An empty alert set clears the baseline so a recurring alert is announced again.
+            lastNotice = null;
+            return;
+        }
+        if (notice == lastNotice) return;
 
         var client = clients.CreateClient("push-alerts");
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(configuration.BaseUrl), configuration.Topic))

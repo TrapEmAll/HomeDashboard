@@ -116,7 +116,13 @@ public sealed class DiscordBotService(
         try
         {
             var notice = await router.GetAlertsNoticeAsync(cancellationToken);
-            if (notice is null || notice == lastAlertsNotice) return;
+            if (notice is null)
+            {
+                // An empty alert set clears the baseline so a recurring alert is announced again.
+                lastAlertsNotice = null;
+                return;
+            }
+            if (notice == lastAlertsNotice) return;
             await PostChannelNoticeAsync(configuration, notice);
             lastAlertsNotice = notice;
             RecordDiscordAudit(AuditEventType.DiscordAlertNotice, "Discord alert notice posted.", true);

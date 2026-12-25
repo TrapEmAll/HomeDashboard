@@ -38,6 +38,10 @@ public static class DashboardOptionsLoader
             DiscordRateLimitCommands = ReadPositiveInt(section, "DiscordRateLimitCommands", 10),
             DiscordRateLimitWindowSeconds = ReadPositiveInt(section, "DiscordRateLimitWindowSeconds", 60),
             DiscordApiHealthFailureThreshold = ReadPositiveInt(section, "DiscordApiHealthFailureThreshold", 3),
+            AlertNotifyIntervalMinutes = ReadInt(section, "AlertNotifyIntervalMinutes", 10),
+            DownloadQuietHoursEnabled = ReadBool(section, "DownloadQuietHoursEnabled", false),
+            DownloadQuietHoursStart = ReadTime(section, "DownloadQuietHoursStart"),
+            DownloadQuietHoursEnd = ReadTime(section, "DownloadQuietHoursEnd"),
             IncludeRecommendedFeeds = ReadBool(section, "IncludeRecommendedFeeds", true),
             Services = services,
             NewsFeeds = feeds
@@ -117,5 +121,11 @@ public static class DashboardOptionsLoader
 
     private static int ReadPositiveInt(IConfiguration section, string key, int fallback)
         => int.TryParse(section[key], out var value) && value > 0 ? value : fallback;
+
+    private static int ReadInt(IConfiguration section, string key, int fallback)
+        => int.TryParse(section[key], out var value) ? value : fallback;
+
+    internal static TimeOnly? ReadTime(IConfiguration section, string key)
+        => TimeOnly.TryParse(section[key], out var value) ? value : null;
 }
 

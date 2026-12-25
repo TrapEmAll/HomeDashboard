@@ -6,10 +6,26 @@ services:
       - "5000:5000"
     environment:
       ASPNETCORE_URLS: "http://+:5000"
+      # Keeps credentials and configuration across container recreation.
+      HOMEDASHBOARD_CONFIG_DIR: /app/config
     volumes:
       - api-data:/app/data
-      # Optional: mount your local overrides instead of editing the image.
-      # - ./appsettings.Local.json:/app/appsettings.Local.json:ro
+      - api-config:/app/config
+
+  # Optional telemetry-only agent for a Linux host (e.g. a NAS). Windows hosts keep
+  # using the installed Windows agent for full service controls.
+  agent:
+    build:
+      context: .
+      dockerfile: Dockerfile.agent
+    container_name: homedashboard-agent
+    environment:
+      Agent__AgentId: docker-host
+      Agent__DashboardApiUrl: http://api:5000
+      Agent__ApiKey: change-me-agent-key
+    depends_on:
+      - api
 
 volumes:
   api-data:
+  api-config:

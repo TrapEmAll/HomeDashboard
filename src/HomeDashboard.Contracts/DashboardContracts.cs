@@ -164,6 +164,11 @@ public enum RestartState
     Unsupported
 }
 
+public sealed record UpdateCredentialsRequest(
+    string? DashboardPassword,
+    string? DashboardApiKey,
+    string? AgentApiKey);
+
 public sealed record LoginRequest(
     string Password,
     string? Username = null,

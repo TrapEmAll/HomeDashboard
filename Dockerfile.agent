@@ -1,0 +1,12 @@
+# Telemetry-only HomeDashboard agent for Linux hosts (no Windows service controls).
+
+FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+WORKDIR /src
+COPY Directory.Build.props NuGet.Config global.json ./
+COPY src/ ./src/
+RUN dotnet publish src/HomeDashboard.Agent/HomeDashboard.Agent.csproj -c Release -r linux-x64 --no-self-contained -o /app
+
+FROM mcr.microsoft.com/dotnet/aspnet:8.0
+WORKDIR /app
+COPY --from=build /app ./
+ENTRYPOINT ["dotnet", "HomeDashboard.Agent.dll"]

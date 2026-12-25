@@ -58,7 +58,7 @@ public sealed class DownloadQuietHoursService(
         var quiet = options.Value;
         if (!quiet.DownloadQuietHoursEnabled || quiet.DownloadQuietHoursStart is null || quiet.DownloadQuietHoursEnd is null)
         {
-            await ResumeAllAsync("Quiet hours were disabled.", cancellationToken);
+            await ResumeOwnedAsync(cancellationToken);
             return;
         }
 
@@ -72,16 +72,19 @@ public sealed class DownloadQuietHoursService(
             inWindow = nowWindow;
         }
 
-        if (entered)
+        if (nowWindow)
         {
+            // Reconcile every tick: pause anything active that we do not own yet, so failed
+            // pauses and torrents added mid-window are picked up on the next pass.
             var snapshot = await operations.GetSnapshotAsync(cancellationToken);
             var targets = snapshot.Downloads
                 .Where(item => item.Source.Equals("qBittorrent", StringComparison.OrdinalIgnoreCase) && ActiveStates.Contains(item.Status))
                 .Select(item => item.Id)
                 .ToArray();
-            lock (gate) pausedQuietHours.Clear();
+            string[] owned;
+            lock (gate) owned = pausedQuietHours.ToArray();
             var paused = 0;
-            foreach (var hash in targets)
+            foreach (var hash in targets.Except(owned, StringComparer.OrdinalIgnoreCase))
             {
                 if (!await operations.ControlDownloadAsync(new DownloadControlRequest("qBittorrent", hash, DownloadControlAction.Pause), cancellationToken))
                 {
@@ -91,7 +94,7 @@ public sealed class DownloadQuietHoursService(
                 lock (gate) pausedQuietHours.Add(hash);
             }
 
-            if (paused > 0 || targets.Length > 0)
+            if (entered && (paused > 0 || targets.Length > 0))
             {
                 auditStore.AddAuditEvent(new AuditEvent(Guid.NewGuid().ToString("n"), AuditEventType.QuietHoursApplied,
                     $"Quiet hours started: paused {paused} of {targets.Length} active torrents.", null, null,
@@ -99,36 +102,52 @@ public sealed class DownloadQuietHoursService(
                 logger.LogInformation("Quiet hours started; paused {Paused} of {Total} active torrents.", paused, targets.Length);
             }
         }
-        else if (left)
+        else if (left || inWindow is false && pausedQuietHours.Count > 0)
         {
-            await ResumeAllAsync("Quiet hours ended: resumed {0} torrents.", cancellationToken);
+            await ResumeOwnedAsync(cancellationToken);
         }
     }
 
-    private async Task ResumeAllAsync(string message, CancellationToken cancellationToken)
+    private async Task ResumeOwnedAsync(CancellationToken cancellationToken)
     {
-        string[] hashes;
+        string[] owned;
         lock (gate)
         {
             if (pausedQuietHours.Count == 0) return;
-            hashes = pausedQuietHours.ToArray();
-            pausedQuietHours.Clear();
+            owned = pausedQuietHours.ToArray();
         }
 
+        // Torrents that vanished from the queue finished or were removed; stop owning them.
+        var snapshot = await operations.GetSnapshotAsync(cancellationToken);
+        var present = snapshot.Downloads
+            .Where(item => item.Source.Equals("qBittorrent", StringComparison.OrdinalIgnoreCase))
+            .Select(item => item.Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
         var resumed = 0;
-        foreach (var hash in hashes)
+        foreach (var hash in owned)
         {
-            if (await operations.ControlDownloadAsync(new DownloadControlRequest("qBittorrent", hash, DownloadControlAction.Resume), cancellationToken))
+            if (!present.Contains(hash))
             {
-                resumed++;
+                lock (gate) pausedQuietHours.Remove(hash);
+                continue;
             }
+
+            if (!await operations.ControlDownloadAsync(new DownloadControlRequest("qBittorrent", hash, DownloadControlAction.Resume), cancellationToken))
+            {
+                // Keep the hash so the next pass retries the resume.
+                continue;
+            }
+
+            resumed++;
+            lock (gate) pausedQuietHours.Remove(hash);
         }
 
         if (resumed > 0)
         {
             auditStore.AddAuditEvent(new AuditEvent(Guid.NewGuid().ToString("n"), AuditEventType.QuietHoursApplied,
-                string.Format(message, resumed), null, null, "quiet-hours", DateTimeOffset.UtcNow, null, true));
-            logger.LogInformation(message, resumed);
+                $"Quiet hours ended: resumed {resumed} torrents.", null, null, "quiet-hours", DateTimeOffset.UtcNow, null, true));
+            logger.LogInformation("Quiet hours ended; resumed {Resumed} torrents.", resumed);
         }
     }
 

@@ -1,7 +1,7 @@
 import { CheckCircle2, FileUp, KeyRound, Plus, Radio, Rss, Save, Server, Trash2, X } from "lucide-react";
 import { useRef, useState } from "react";
 import type { ChangeEvent, FormEvent } from "react";
-import { importOpmlFeeds } from "../lib/api";
+import { importOpmlFeeds, rotateCredentials } from "../lib/api";
 import type { DashboardSettings, NewsContentKind, NewsFeedSetting, ServiceKind, UpdateDashboardSettingsRequest } from "../types/dashboard";
 
 interface Props {
@@ -20,7 +20,13 @@ type EditableService = DashboardSettings["services"][number] & {
 const serviceKinds: ServiceKind[] = ["Generic", "Plex", "Sonarr", "Radarr", "Lidarr", "Readarr", "Prowlarr", "Bazarr", "qBittorrent", "SABnzbd", "Jellyfin", "GameServer", "FileShare"];
 
 export function SettingsDrawer({ settings, saving, error, onClose, onSave }: Props) {
-  const [tab, setTab] = useState<"services" | "feeds">("services");
+  const [tab, setTab] = useState<"services" | "feeds" | "security">("services");
+  const [newPassword, setNewPassword] = useState("");
+  const [newDashboardKey, setNewDashboardKey] = useState("");
+  const [newAgentKey, setNewAgentKey] = useState("");
+  const [credentialsSaving, setCredentialsSaving] = useState(false);
+  const [credentialsMessage, setCredentialsMessage] = useState<string | null>(null);
+  const [credentialsError, setCredentialsError] = useState<string | null>(null);
   const [defaultAgentId, setDefaultAgentId] = useState(settings.defaultAgentId);
   const [includeRecommendedFeeds, setIncludeRecommendedFeeds] = useState(settings.includeRecommendedFeeds);
   const [services, setServices] = useState<EditableService[]>(() => settings.services.map((service) => ({ ...service, apiKey: "", clearApiKey: false })));
@@ -145,6 +151,9 @@ export function SettingsDrawer({ settings, saving, error, onClose, onSave }: Pro
           <button className={tab === "feeds" ? "active" : ""} type="button" role="tab" aria-selected={tab === "feeds"} onClick={() => setTab("feeds")}>
             <Rss size={16} /> Custom feeds <span>{feeds.length}</span>
           </button>
+          <button className={tab === "security" ? "active" : ""} type="button" role="tab" aria-selected={tab === "security"} onClick={() => setTab("security")}>
+            <KeyRound size={16} /> Security
+          </button>
         </div>
 
         <div className="settings-scroll">
@@ -214,6 +223,43 @@ export function SettingsDrawer({ settings, saving, error, onClose, onSave }: Pro
             </div>
           )}
         </div>
+
+        {tab === "security" ? (
+          <form
+            className="settings-security"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              setCredentialsSaving(true);
+              setCredentialsError(null);
+              setCredentialsMessage(null);
+              try {
+                const result = await rotateCredentials({
+                  dashboardPassword: newPassword || null,
+                  dashboardApiKey: newDashboardKey || null,
+                  agentApiKey: newAgentKey || null
+                });
+                setCredentialsMessage(result.message);
+                setNewPassword("");
+                setNewDashboardKey("");
+                setNewAgentKey("");
+              } catch (ex) {
+                setCredentialsError(ex instanceof Error ? ex.message : "Credentials could not be saved.");
+              } finally {
+                setCredentialsSaving(false);
+              }
+            }}
+          >
+            <section className="settings-record">
+              <div className="settings-record-heading"><div><strong>Credential rotation</strong><span>New values are hashed and written to the API configuration. They take effect after the API restarts.</span></div></div>
+              <label><span>New dashboard password</span><input type="password" autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="Leave blank to keep" /></label>
+              <label><span>New dashboard API key</span><input type="password" autoComplete="new-password" value={newDashboardKey} onChange={(event) => setNewDashboardKey(event.target.value)} placeholder="Leave blank to keep" /></label>
+              <label><span>New agent API key</span><input type="password" autoComplete="new-password" value={newAgentKey} onChange={(event) => setNewAgentKey(event.target.value)} placeholder="Leave blank to keep" /></label>
+              <button className="primary-button" type="submit" disabled={credentialsSaving}><KeyRound size={16} /> {credentialsSaving ? "Saving..." : "Save credentials"}</button>
+              {credentialsMessage ? <div className="settings-save-state"><CheckCircle2 size={17} /><span>{credentialsMessage}</span></div> : null}
+              {credentialsError ? <div className="settings-save-state"><strong>{credentialsError}</strong></div> : null}
+            </section>
+          </form>
+        ) : null}
 
         <footer className="settings-footer">
           <div className="settings-save-state">

@@ -72,7 +72,14 @@ public sealed class SetupService(
             }
         };
 
-        await settingsWriter.WriteAsync(JsonSerializer.Serialize(settings, SerializerOptions), cancellationToken);
+        // Merge into the existing local file so sections saved elsewhere (Update, quiet
+        // hours, TOTP enrollment) survive a settings save.
+        var settingsNode = JsonSerializer.SerializeToNode(settings, SerializerOptions)!;
+        var root = File.Exists(LocalSettingsPath.FilePath)
+            ? JsonNode.Parse(await File.ReadAllTextAsync(LocalSettingsPath.FilePath, cancellationToken))
+            : null;
+        root = LocalSettingsPath.MergeSections(root, settingsNode);
+        await settingsWriter.WriteAsync(root.ToJsonString(), cancellationToken);
         if (agentSettingsWriter is not null)
         {
             await agentSettingsWriter.WriteAsync(defaultAgentId, agentApiKey, cancellationToken);
@@ -159,6 +166,7 @@ public sealed class SetupService(
                 security.AgentApiKey,
                 security.DashboardPassword,
                 security.DashboardPasswordHash,
+                security.TotpSecret,
                 security.SessionCookieName,
                 security.SessionDuration
             },
@@ -176,7 +184,14 @@ public sealed class SetupService(
             }
         };
 
-        await settingsWriter.WriteAsync(JsonSerializer.Serialize(settings, SerializerOptions), cancellationToken);
+        // Merge into the existing local file so sections saved elsewhere (Update, quiet
+        // hours, TOTP enrollment) survive a settings save.
+        var settingsNode = JsonSerializer.SerializeToNode(settings, SerializerOptions)!;
+        var root = File.Exists(LocalSettingsPath.FilePath)
+            ? JsonNode.Parse(await File.ReadAllTextAsync(LocalSettingsPath.FilePath, cancellationToken))
+            : null;
+        root = LocalSettingsPath.MergeSections(root, settingsNode);
+        await settingsWriter.WriteAsync(root.ToJsonString(), cancellationToken);
         if (agentSettingsWriter is not null && !string.IsNullOrWhiteSpace(security.AgentApiKey))
         {
             await agentSettingsWriter.WriteAsync(request.DefaultAgentId.Trim(), security.AgentApiKey, cancellationToken);
@@ -290,6 +305,26 @@ public interface ILocalSettingsWriter
     Task WriteAsync(string json, CancellationToken cancellationToken);
 }
 
+/// <summary>Resolves appsettings.Local.json; containers point this at a persistent volume via HOMEDASHBOARD_CONFIG_DIR.</summary>
+public static class LocalSettingsPath
+{
+    public static string Directory { get; } =
+        Environment.GetEnvironmentVariable("HOMEDASHBOARD_CONFIG_DIR") is { Length: > 0 } configured
+            ? configured
+            : AppContext.BaseDirectory;
+
+    public static string FilePath => Path.Combine(Directory, "appsettings.Local.json");
+
+    /// <summary>Replaces Security/Dashboard in an existing document while keeping every other section (Update, etc.).</summary>
+    internal static JsonNode MergeSections(JsonNode? existing, JsonNode settings)
+    {
+        var root = existing ?? new JsonObject();
+        root["Security"] = settings["Security"]!.DeepClone();
+        root["Dashboard"] = settings["Dashboard"]!.DeepClone();
+        return root;
+    }
+}
+
 public sealed class LocalSettingsWriter : ILocalSettingsWriter
 {
     private readonly SemaphoreSlim gate = new(1, 1);
@@ -297,7 +332,7 @@ public sealed class LocalSettingsWriter : ILocalSettingsWriter
     public async Task WriteAsync(string json, CancellationToken cancellationToken)
     {
         await gate.WaitAsync(cancellationToken);
-        var path = Path.Combine(AppContext.BaseDirectory, "appsettings.Local.json");
+        var path = LocalSettingsPath.FilePath;
         var temporaryPath = $"{path}.{Guid.NewGuid():n}.tmp";
         try
         {

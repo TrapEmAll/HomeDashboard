@@ -276,4 +276,9 @@ catch {
 }
 finally {
     Remove-Item $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-ScheduledUpdateTask
+}
+
+function Remove-ScheduledUpdateTask {
+    schtasks /Delete /TN "HomeDashboard-Update" /F 2>$null | Out-Null
 }

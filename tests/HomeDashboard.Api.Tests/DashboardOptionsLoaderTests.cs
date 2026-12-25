@@ -44,4 +44,26 @@ public sealed class DashboardOptionsLoaderTests
         Assert.Equal(NewsContentKind.Article, feed.Kind);
         Assert.Equal("https://example.com/feed.xml", feed.Url.AbsoluteUri);
     }
+
+    [Fact]
+    public void Load_reads_notification_and_quiet_hours_keys()
+    {
+        var values = new Dictionary<string, string?>
+        {
+            ["Dashboard:AlertNotifyIntervalMinutes"] = "15",
+            ["Dashboard:DownloadQuietHoursEnabled"] = "true",
+            ["Dashboard:DownloadQuietHoursStart"] = "23:30",
+            ["Dashboard:DownloadQuietHoursEnd"] = "06:00",
+            ["Dashboard:Services:0:Id"] = "plex",
+            ["Dashboard:Services:0:Name"] = "Plex"
+        };
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+
+        var options = DashboardOptionsLoader.Load(configuration.GetSection("Dashboard"));
+
+        Assert.Equal(15, options.AlertNotifyIntervalMinutes);
+        Assert.True(options.DownloadQuietHoursEnabled);
+        Assert.Equal(new TimeOnly(23, 30), options.DownloadQuietHoursStart);
+        Assert.Equal(new TimeOnly(6, 0), options.DownloadQuietHoursEnd);
+    }
 }

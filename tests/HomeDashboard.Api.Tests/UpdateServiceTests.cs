@@ -9,6 +9,28 @@ namespace HomeDashboard.Api.Tests;
 public sealed class UpdateServiceTests
 {
     [Fact]
+    public void Updater_finder_requires_both_scripts_in_the_same_tools_directory()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"homedashboard-updater-{Guid.NewGuid():n}");
+        var tools = Directory.CreateDirectory(Path.Combine(root, "tools"));
+        File.WriteAllText(Path.Combine(tools.FullName, "open-elevated-update.ps1"), "placeholder");
+        File.WriteAllText(Path.Combine(tools.FullName, "update-homedashboard.ps1"), "placeholder");
+
+        try
+        {
+            Assert.Equal(Path.Combine(tools.FullName, "open-elevated-update.ps1"),
+                UpdateService.FindUpdaterScript(root));
+
+            File.Delete(Path.Combine(tools.FullName, "update-homedashboard.ps1"));
+            Assert.Null(UpdateService.FindUpdaterScript(root));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Update_check_prefers_the_latest_release_tag()
     {
         var service = CreateUpdateService(

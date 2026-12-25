@@ -83,6 +83,16 @@ export function getDashboard(): Promise<DashboardSnapshot> {
   return dashboardRequest;
 }
 
+export async function rotateCredentials(request: { dashboardPassword?: string | null; dashboardApiKey?: string | null; agentApiKey?: string | null }): Promise<{ message: string }> {
+  const response = await fetch(`${apiBaseUrl}/setup/credentials`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request)
+  });
+  return readJson<{ message: string }>(response);
+}
+
 export async function getUpdateStatus(): Promise<HomeUpdateStatus> {
   const response = await fetch(`${apiBaseUrl}/api/update`, { credentials: "include" });
   return readJson<HomeUpdateStatus>(response);

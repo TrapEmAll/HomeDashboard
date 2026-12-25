@@ -104,6 +104,21 @@ public sealed class SetupServiceTests
         Assert.Contains(agentWriter.ApiKey, writer.Json);
     }
 
+    [Fact]
+    public void Merging_local_sections_keeps_unrelated_sections()
+    {
+        var existing = System.Text.Json.Nodes.JsonNode.Parse("""{"Update":{"Branch":"main","CheckIntervalMinutes":30},"Security":{"TotpSecret":"old"}}""");
+        var settings = System.Text.Json.Nodes.JsonNode.Parse("""{"Security":{"DashboardPasswordHash":"new"},"Dashboard":{"DefaultAgentId":"pc"}}""")!;
+
+        var merged = LocalSettingsPath.MergeSections(existing, settings).ToJsonString();
+
+        Assert.Contains("\"Update\"", merged);
+        Assert.Contains("main", merged);
+        Assert.DoesNotContain("old", merged);
+        Assert.Contains("new", merged);
+        Assert.Contains("\"pc\"", merged);
+    }
+
     private static SetupService CreateSetup(out InMemorySettingsWriter writer)
     {
         writer = new InMemorySettingsWriter();

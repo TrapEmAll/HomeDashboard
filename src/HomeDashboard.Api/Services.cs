@@ -650,7 +650,7 @@ public sealed class ConfiguredServiceStatusProvider(
         }
     }
 
-    private static async Task<ServiceCard> WithCertificateStatusAsync(
+    internal static async Task<ServiceCard> WithCertificateStatusAsync(
         ServiceCard card,
         ServiceDefinition service,
         CancellationToken cancellationToken)
@@ -668,6 +668,11 @@ public sealed class ConfiguredServiceStatusProvider(
             metrics.Add(new ServiceMetric("TLS", expiry.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)));
             return card with { Metrics = metrics };
         }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // The probe's own timeout must not abort the whole service snapshot.
+            return card;
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // Certificate probing must never fail the health check itself.
@@ -675,7 +680,7 @@ public sealed class ConfiguredServiceStatusProvider(
         }
     }
 
-    private static async Task<DateTimeOffset?> GetCertificateExpiryAsync(Uri uri, CancellationToken cancellationToken)
+    internal static async Task<DateTimeOffset?> GetCertificateExpiryAsync(Uri uri, CancellationToken cancellationToken)
     {
         using var tcp = new TcpClient();
         var connect = tcp.ConnectAsync(uri.Host, uri.Port > 0 ? uri.Port : 443, cancellationToken).AsTask();

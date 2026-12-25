@@ -124,13 +124,23 @@ public sealed class UpdateService(
 
         try
         {
-            var arguments = $"-NoProfile -ExecutionPolicy Bypass -File \"{updater}\" -Repository \"{config.Repository}\" -Branch \"{config.Branch}\"";
-            if (status.LatestIsTag && status.LatestRevision is not null)
+            var tagArguments = status.LatestIsTag && status.LatestRevision is not null ? $" -Tag \"{status.LatestRevision}\"" : "";
+            if (Environment.UserInteractive)
             {
-                arguments += $" -Tag \"{status.LatestRevision}\"";
+                var arguments = $"-NoProfile -ExecutionPolicy Bypass -File \"{updater}\" -Repository \"{config.Repository}\" -Branch \"{config.Branch}\"{tagArguments}";
+                Process.Start(new ProcessStartInfo("powershell.exe", arguments) { UseShellExecute = true, Verb = "runas" });
+                logger.LogInformation("Launched the elevated HomeDashboard updater from {Updater}.", updater);
             }
-            Process.Start(new ProcessStartInfo("powershell.exe", arguments) { UseShellExecute = true, Verb = "runas" });
-            logger.LogInformation("Launched the elevated HomeDashboard updater from {Updater}.", updater);
+            else
+            {
+                // Session 0 cannot show the UAC prompt; the service (LocalSystem) schedules
+                // the updater directly, which already runs with administrator rights.
+                var scriptRoot = Path.GetDirectoryName(updater)!;
+                var updaterScript = Path.Combine(scriptRoot, "update-homedashboard.ps1");
+                var taskArguments = $"-NoProfile -ExecutionPolicy Bypass -File \"{updaterScript}\" -Repository \"{config.Repository}\" -Branch \"{config.Branch}\"{tagArguments}";
+                RunScheduledUpdater("HomeDashboard-Update", taskArguments);
+                logger.LogInformation("Scheduled the HomeDashboard updater task from {Updater}.", updaterScript);
+            }
             var initiated = status with { InitiatedAt = DateTimeOffset.UtcNow, InitiatedError = null };
             lock (gate) status = initiated;
             return initiated;
@@ -194,16 +204,42 @@ public sealed class UpdateService(
         }
     }
 
-    /// <summary>The packaged layout keeps tools\ next to outputs\, three levels above the API directory.</summary>
-    private static string? FindUpdaterScript()
+    /// <summary>The packaged layout keeps both updater scripts in the same tools\ directory as the package root.</summary>
+    private static void RunScheduledUpdater(string taskName, string arguments)
     {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        var create = new ProcessStartInfo("schtasks.exe", $"/Create /F /TN {taskName} /SC ONCE /ST 23:59 /TR \"\\\"powershell.exe\\\" {arguments}\" /RU SYSTEM /RL HIGHEST")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        using (var process = Process.Start(create))
+        {
+            process?.WaitForExit(30_000);
+            if (process is null || process.ExitCode != 0)
+            {
+                throw new InvalidOperationException("The scheduled updater task could not be created.");
+            }
+        }
+
+        using (var run = Process.Start(new ProcessStartInfo("schtasks.exe", $"/Run /TN {taskName}") { UseShellExecute = false, CreateNoWindow = true }))
+        {
+            run?.WaitForExit(30_000);
+            if (run is null || run.ExitCode != 0)
+            {
+                throw new InvalidOperationException("The scheduled updater task could not be started.");
+            }
+        }
+    }
+
+    private static string? FindUpdaterScript() => FindUpdaterScript(AppContext.BaseDirectory);
+
+    internal static string? FindUpdaterScript(string startDirectory)
+    {
+        var directory = new DirectoryInfo(startDirectory);
         for (var depth = 0; directory is not null && depth < 8; depth++, directory = directory.Parent)
         {
             var candidate = Path.Combine(directory.FullName, "tools", "open-elevated-update.ps1");
-            if (!File.Exists(candidate)) continue;
-            var root = Path.GetDirectoryName(directory.FullName);
-            if (root is not null && File.Exists(Path.Combine(root, "tools", "update-homedashboard.ps1")))
+            if (File.Exists(candidate) && File.Exists(Path.Combine(directory.FullName, "tools", "update-homedashboard.ps1")))
             {
                 return candidate;
             }

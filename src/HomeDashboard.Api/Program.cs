@@ -16,7 +16,7 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
     ContentRootPath = AppContext.BaseDirectory
 });
 
-builder.Configuration.AddJsonFile("appsettings.Local.json", optional: true, reloadOnChange: true);
+builder.Configuration.AddJsonFile(LocalSettingsPath.FilePath, optional: true, reloadOnChange: true);
 builder.Host.UseWindowsService();
 builder.Logging.ClearProviders();
 builder.Logging.AddConsole();
@@ -78,6 +78,7 @@ builder.Services.AddSingleton<IOpmlImportService, OpmlImportService>();
 builder.Services.AddSingleton<IOperationsService, OperationsService>();
 builder.Services.AddSingleton<IArrMediaRequestService, ArrMediaRequestService>();
 builder.Services.AddSingleton<ICommandCenterService, CommandCenterService>();
+builder.Services.AddOptions<UpdateOptions>().Bind(builder.Configuration.GetSection("Update"));
 builder.Services.AddHttpClient("update-check", client =>
 {
     client.Timeout = TimeSpan.FromSeconds(15);
@@ -214,6 +215,52 @@ app.MapPost("/auth/logout", (IBrowserSessionStore sessions, IOptions<DashboardSe
     context.Response.Cookies.Delete(options.Value.SessionCookieName);
     return Results.NoContent();
 });
+// Administrator-only credential rotation; kept outside /api so the middleware role rules do not apply.
+app.MapPost("/setup/credentials", async (UpdateCredentialsRequest request, IBrowserSessionStore sessions,
+    IOptions<DashboardSecurityOptions> options, ILocalSettingsWriter writer, IAgentCommandStore auditStore, HttpContext context,
+    CancellationToken cancellationToken) =>
+{
+    var session = sessions.Get(context.Request.Cookies[options.Value.SessionCookieName]);
+    if (!session.IsAuthenticated || !string.Equals(session.Role, "Administrator", StringComparison.OrdinalIgnoreCase))
+    {
+        return Results.Unauthorized();
+    }
+
+    var password = request.DashboardPassword?.Trim();
+    var dashboardKey = request.DashboardApiKey?.Trim();
+    var agentKey = request.AgentApiKey?.Trim();
+    if (string.IsNullOrWhiteSpace(password) && string.IsNullOrWhiteSpace(dashboardKey) && string.IsNullOrWhiteSpace(agentKey))
+    {
+        return Results.BadRequest(new { error = "Provide a new dashboard password or API key." });
+    }
+
+    var path = LocalSettingsPath.FilePath;
+    JsonNode? root = null;
+    if (File.Exists(path))
+    {
+        await using var stream = File.OpenRead(path);
+        root = await JsonNode.ParseAsync(stream, cancellationToken: cancellationToken);
+    }
+    root ??= new JsonObject();
+    if (root["Security"] is not JsonObject security)
+    {
+        security = new JsonObject();
+        root["Security"] = security;
+    }
+
+    if (!string.IsNullOrWhiteSpace(password))
+    {
+        security["DashboardPasswordHash"] = ApiKeyValidator.HashSecret(password);
+        security["DashboardPassword"] = null;
+    }
+    if (!string.IsNullOrWhiteSpace(dashboardKey)) security["DashboardApiKey"] = dashboardKey;
+    if (!string.IsNullOrWhiteSpace(agentKey)) security["AgentApiKey"] = agentKey;
+
+    await writer.WriteAsync(root.ToJsonString(), cancellationToken);
+    auditStore.AddAuditEvent(new AuditEvent(Guid.NewGuid().ToString("n"), AuditEventType.SetupSaved,
+        "Credentials were updated. Restart the API to apply them.", null, null, "dashboard", DateTimeOffset.UtcNow, null, true));
+    return Results.Ok(new { message = "Credentials saved. Restart the API to apply them." });
+});
 app.MapGet("/auth/session", (IBrowserSessionStore sessions, IOptions<DashboardSecurityOptions> options, HttpContext context)
     => Results.Ok(sessions.Get(context.Request.Cookies[options.Value.SessionCookieName])));
 // Administrator-only TOTP provisioning; kept outside /api so the middleware role rules do not apply.
@@ -226,7 +273,7 @@ app.MapPost("/setup/totp", async (IBrowserSessionStore sessions, IOptions<Dashbo
     }
 
     var secret = Totp.GenerateSecret();
-    var path = Path.Combine(AppContext.BaseDirectory, "appsettings.Local.json");
+    var path = LocalSettingsPath.FilePath;
     JsonNode? root = null;
     if (File.Exists(path))
     {

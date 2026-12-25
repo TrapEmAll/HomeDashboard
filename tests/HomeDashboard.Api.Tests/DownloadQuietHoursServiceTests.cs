@@ -42,6 +42,52 @@ public sealed class DownloadQuietHoursServiceTests
         Assert.Contains(audits.Events, item => item.Message.Contains("resumed 1 torrents"));
     }
 
+    [Fact]
+    public async Task Failed_pauses_are_retried_on_the_next_tick()
+    {
+        var operations = new StubOperationsService([("hash-1", "downloading")]) { PauseSucceeds = false };
+        var service = CreateService(operations, new StubCommandStore(), start: "01:00", end: "05:00");
+
+        await service.ApplyForTest(now: new TimeOnly(2, 0));
+        Assert.Empty(operations.Paused);
+
+        operations.PauseSucceeds = true;
+        await service.ApplyForTest(now: new TimeOnly(2, 5));
+        Assert.Equal(["hash-1"], operations.Paused);
+    }
+
+    [Fact]
+    public async Task Torrents_added_mid_window_are_paired_with_the_owner_set()
+    {
+        var operations = new StubOperationsService([("hash-1", "downloading")]);
+        var service = CreateService(operations, new StubCommandStore(), start: "01:00", end: "05:00");
+
+        await service.ApplyForTest(now: new TimeOnly(2, 0));
+        Assert.Equal(["hash-1"], operations.Paused);
+
+        operations.Torrents.Add(("hash-2", "downloading"));
+        await service.ApplyForTest(now: new TimeOnly(2, 5));
+        Assert.Equal(["hash-1", "hash-2"], operations.Paused);
+    }
+
+    [Fact]
+    public async Task Failed_resumes_are_kept_for_retry_and_vanished_torrents_are_dropped()
+    {
+        var operations = new StubOperationsService([("hash-1", "downloading"), ("hash-2", "downloading")]);
+        var service = CreateService(operations, new StubCommandStore(), start: "01:00", end: "05:00");
+        await service.ApplyForTest(now: new TimeOnly(2, 0));
+        Assert.Equal(["hash-1", "hash-2"], operations.Paused);
+
+        operations.ResumeSucceeds = false;
+        await service.ApplyForTest(now: new TimeOnly(12, 0));
+        Assert.Empty(operations.Resumed);
+
+        operations.ResumeSucceeds = true;
+        operations.Torrents.RemoveAt(1); // hash-2 finished or was removed while paused
+        await service.ApplyForTest(now: new TimeOnly(12, 5));
+        Assert.Equal(["hash-1"], operations.Resumed);
+    }
+
     private static DownloadQuietHoursService CreateService(
         StubOperationsService operations, StubCommandStore audits, string start, string end)
         => new(operations, audits, Options.Create(new DashboardOptions
@@ -63,21 +109,32 @@ public sealed class DownloadQuietHoursServiceTests
         public void AddAuditEvent(AuditEvent auditEvent) => Events.Add(auditEvent);
     }
 
-    private sealed class StubOperationsService(IReadOnlyList<(string Id, string Status)> torrents) : IOperationsService
+    private sealed class StubOperationsService(IReadOnlyList<(string Id, string Status)> initialTorrents) : IOperationsService
     {
+        public List<(string Id, string Status)> Torrents { get; } = [.. initialTorrents];
         public List<string> Paused { get; } = [];
         public List<string> Resumed { get; } = [];
+        public bool PauseSucceeds { get; set; } = true;
+        public bool ResumeSucceeds { get; set; } = true;
 
         public Task<OperationsSnapshot> GetSnapshotAsync(CancellationToken cancellationToken)
             => Task.FromResult(new OperationsSnapshot(DateTimeOffset.UtcNow, [], [], [],
-                torrents.Select(item => new DownloadQueueItem(item.Id, "qBittorrent", item.Id, item.Status, 10, null, null, null, null, true, true)).ToArray(),
+                Torrents.Select(item => new DownloadQueueItem(item.Id, "qBittorrent", item.Id, item.Status, 10, null, null, null, null, true, true)).ToArray(),
                 [], [], [], [], new UpdateSummary("1.0", "main", new Uri("https://example.com"), null, false, null),
                 new ArrOperationsSummary([], [], [], [])));
 
         public Task<bool> ControlDownloadAsync(DownloadControlRequest request, CancellationToken cancellationToken)
         {
-            if (request.Action == DownloadControlAction.Pause) Paused.Add(request.ItemId);
-            if (request.Action == DownloadControlAction.Resume) Resumed.Add(request.ItemId);
+            if (request.Action == DownloadControlAction.Pause)
+            {
+                if (!PauseSucceeds) return Task.FromResult(false);
+                Paused.Add(request.ItemId);
+            }
+            if (request.Action == DownloadControlAction.Resume)
+            {
+                if (!ResumeSucceeds) return Task.FromResult(false);
+                Resumed.Add(request.ItemId);
+            }
             return Task.FromResult(true);
         }
 
