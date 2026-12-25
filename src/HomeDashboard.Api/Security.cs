@@ -142,6 +142,27 @@ public sealed class ApiKeyMiddleware(RequestDelegate next)
         IBrowserSessionStore sessions,
         IOptions<DashboardSecurityOptions> options)
     {
+        if (context.Request.Path.StartsWithSegments("/metrics"))
+        {
+            var metricsKey = context.Request.Headers["X-HomeDashboard-Key"].FirstOrDefault();
+            if (metricsKey is null)
+            {
+                var authorization = context.Request.Headers.Authorization.ToString();
+                metricsKey = authorization.StartsWith("Bearer ", StringComparison.Ordinal) ? authorization["Bearer ".Length..].Trim() : null;
+            }
+            metricsKey ??= context.Request.Query["key"].FirstOrDefault();
+
+            if (!validator.IsDashboardKeyValid(metricsKey))
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                await context.Response.WriteAsJsonAsync(new { error = "A valid HomeDashboard API key is required." });
+                return;
+            }
+
+            await next(context);
+            return;
+        }
+
         if (!context.Request.Path.StartsWithSegments("/api"))
         {
             await next(context);

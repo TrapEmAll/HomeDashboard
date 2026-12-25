@@ -132,6 +132,11 @@ app.UseRateLimiter();
 app.UseMiddleware<ApiKeyMiddleware>();
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok", checkedAt = DateTimeOffset.UtcNow }));
+app.MapGet("/metrics", async (IServiceStatusProvider services, ISystemStatsProvider stats, CancellationToken cancellationToken) =>
+{
+    var cards = await services.GetServicesAsync(cancellationToken);
+    return Results.Text(PrometheusSnapshot.Render(stats.GetStats(), cards), "text/plain; version=0.0.4; charset=utf-8");
+});
 app.MapGet("/setup/status", (ISetupService setup) => Results.Ok(setup.GetStatus()));
 app.MapPost("/setup", async (SetupRequest request, ISetupService setup, CancellationToken cancellationToken) =>
 {
