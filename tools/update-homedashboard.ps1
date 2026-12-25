@@ -204,6 +204,22 @@ try {
     Sync-SourceTree $downloadedRoot.FullName $sourceRoot
     Assert-SourceConsistency $sourceRoot
 
+    Write-Host "Recording source revision..."
+    try {
+        $headCommit = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repository/commits/$Branch" -Headers @{ "User-Agent" = "HomeDashboard-Updater" }
+        $buildInfo = [pscustomobject]@{
+            repository = $Repository
+            branch = $Branch
+            revision = [string]$headCommit.sha
+            builtAtUtc = [DateTimeOffset]::Parse([string]$headCommit.commit.committer.date).UtcDateTime.ToString("o")
+        }
+    }
+    catch {
+        Write-Warning "The source revision could not be read from GitHub; marking this build as unknown."
+        $buildInfo = [pscustomobject]@{ repository = $Repository; branch = $Branch; revision = "unknown"; builtAtUtc = (Get-Date).ToUniversalTime().ToString("o") }
+    }
+    Set-Content -LiteralPath (Join-Path $sourceRoot "build-info.json") -Value ($buildInfo | ConvertTo-Json -Compress) -Encoding UTF8
+
     Write-Host "Publishing Windows package..."
     & $publishScript -SelfContained:$SelfContained
 

@@ -21,6 +21,11 @@
 
 - Full config editing UI after first-run.
 - User accounts or external identity provider support.
-- Email/Discord/Push notification delivery.
+- Email/Push notification delivery.
 - Signed MSI installer with automatic service upgrade.
 - More detailed mobile views after real deployment feedback.
+
+## Done
+
+- Discord notification delivery: outbound Discord bot pushes newly observed dashboard alerts to the configured channel (set the `alertNotifications` integration setting to `true`), alongside the daily briefing.
+- GitHub auto-update: the dashboard checks `main` on a timer, shows an update pill, and applies updates through the elevated updater with automatic user-state backup and rollback.

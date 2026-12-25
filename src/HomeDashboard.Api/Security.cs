@@ -177,6 +177,7 @@ public sealed class ApiKeyMiddleware(RequestDelegate next)
         if (role.Equals("Viewer", StringComparison.OrdinalIgnoreCase)) return HttpMethods.IsGet(context.Request.Method);
         if (!role.Equals("Member", StringComparison.OrdinalIgnoreCase)) return false;
         if (context.Request.Path.StartsWithSegments("/api/settings") || context.Request.Path.StartsWithSegments("/api/agent")) return false;
+        if (context.Request.Path.StartsWithSegments("/api/update") && !HttpMethods.IsGet(context.Request.Method)) return false;
         if (context.Request.Path.StartsWithSegments("/api/backup") && !HttpMethods.IsGet(context.Request.Method)) return false;
         if (context.Request.Path.StartsWithSegments("/api/services") && !HttpMethods.IsGet(context.Request.Method)) return false;
         return !context.Request.Path.StartsWithSegments("/api/command-center/integrations");

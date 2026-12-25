@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Activity, Bell, CheckCircle2, Clock3, Columns3, Gauge, History, LayoutGrid, LogOut, PanelRightClose, PanelRightOpen, RefreshCw, Search, Server, Settings, ShieldCheck, Signal, TriangleAlert, Wand2, X } from "lucide-react";
-import { ApiError, dashboardEventsUrl, getAgentHistory, getDashboard, getDashboardSettings, getSession, getSetupStatus, login, logout, parseDashboardSnapshot, requestRestart, saveSetup, updateDashboardSettings } from "./lib/api";
+import { ApiError, applyUpdate, dashboardEventsUrl, getAgentHistory, getDashboard, getDashboardSettings, getSession, getSetupStatus, getUpdateStatus, login, logout, parseDashboardSnapshot, requestRestart, saveSetup, updateDashboardSettings } from "./lib/api";
 import { NewsPanel } from "./components/NewsPanel";
 import { CommandCenter } from "./components/CommandCenter";
 import { OperationsWorkspace } from "./components/OperationsWorkspace";
@@ -9,7 +9,7 @@ import { ServiceGrid } from "./components/ServiceGrid";
 import { SettingsDrawer } from "./components/SettingsDrawer";
 import { SystemPanel } from "./components/SystemPanel";
 import { NetworkPanel } from "./components/NetworkPanel";
-import type { AgentHistoryPoint, AuditEvent, DashboardNotification, DashboardSettings, DashboardSnapshot, ServiceKind, ServiceStatus, SetupRequest, SetupStatus, UpdateDashboardSettingsRequest } from "./types/dashboard";
+import type { AgentHistoryPoint, AuditEvent, DashboardNotification, DashboardSettings, DashboardSnapshot, HomeUpdateStatus, ServiceKind, ServiceStatus, SetupRequest, SetupStatus, UpdateDashboardSettingsRequest } from "./types/dashboard";
 import "./styles.css";
 
 export function App() {
@@ -29,6 +29,8 @@ export function App() {
   const [settingsSaving, setSettingsSaving] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [agentHistory, setAgentHistory] = useState<AgentHistoryPoint[]>([]);
+  const [update, setUpdate] = useState<HomeUpdateStatus | null>(null);
+  const [updating, setUpdating] = useState(false);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"All" | ServiceStatus>("All");
   const [density, setDensity] = useState<"compact" | "comfortable">(() => localStorage.getItem("homedashboard-density") === "comfortable" ? "comfortable" : "compact");
@@ -94,6 +96,22 @@ export function App() {
       })
       .catch(() => setLoading(false));
   }, []);
+
+  useEffect(() => {
+    if (!authenticated) return;
+    let active = true;
+    const check = () => {
+      void getUpdateStatus().then((status) => {
+        if (active) setUpdate(status);
+      }).catch(() => undefined);
+    };
+    check();
+    const timer = window.setInterval(check, 5 * 60_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [authenticated]);
 
   useEffect(() => {
     if (!authenticated) {
@@ -277,6 +295,19 @@ export function App() {
     }
   }
 
+  async function startUpdate() {
+    setUpdating(true);
+    try {
+      const next = await applyUpdate();
+      setUpdate(next);
+      setActionMessage(next.initiatedError ?? "Update started. Approve the Windows administrator prompt; services restart automatically when it finishes.");
+    } catch (ex) {
+      setError(ex instanceof Error ? ex.message : "The update could not be started.");
+    } finally {
+      setUpdating(false);
+    }
+  }
+
   async function saveSettings(request: UpdateDashboardSettingsRequest) {
     setSettingsSaving(true);
     setSettingsError(null);
@@ -424,6 +455,23 @@ export function App() {
           <button type="button" onClick={() => document.getElementById("content")?.scrollIntoView({ behavior: "smooth" })}>Intelligence</button>
         </nav>
         <div className="topbar-actions">
+          {update?.initiatedAt && !update.initiatedError ? (
+            <div className="update-pill running" title="The elevated updater is running; services restart when it finishes.">
+              <RefreshCw size={16} />
+              <span>Updating…</span>
+            </div>
+          ) : update?.initiatedError ? (
+            <div className="update-pill failed" title={update.initiatedError}>
+              <TriangleAlert size={16} />
+              <span>Update failed</span>
+            </div>
+          ) : update?.updateAvailable ? (
+            <button className="update-pill available" type="button" onClick={() => void startUpdate()} disabled={updating}
+              title={update.latestRevision ? `Revision ${update.latestRevision.slice(0, 10)} is available. Click to update.` : "An update is available. Click to update."}>
+              <RefreshCw size={16} />
+              <span>{updating ? "Updating…" : "Update available"}</span>
+            </button>
+          ) : null}
           <div className="live-pill" title="Dashboard update status">
             <Signal size={16} />
             <span>{liveError ? "Polling" : "Live"}</span>

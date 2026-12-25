@@ -135,6 +135,36 @@ Copy-Item (Join-Path $PSScriptRoot "update-homedashboard.ps1") $toolsOutput
 Copy-Item (Join-Path $PSScriptRoot "open-elevated-update.ps1") $toolsOutput
 Copy-Item (Join-Path $repoRoot "README.md") $outputRoot
 
+# Stamp the packaged revision so the in-app updater can compare against GitHub.
+$buildInfoPath = Join-Path $repoRoot "build-info.json"
+$buildInfo = $null
+if (Test-Path $buildInfoPath) {
+    $buildInfo = Get-Content $buildInfoPath -Raw | ConvertFrom-Json
+}
+elseif (Test-Path (Join-Path $repoRoot ".git")) {
+    $revision = (& git -C $repoRoot rev-parse HEAD 2>$null)
+    $commitDate = (& git -C $repoRoot log -1 --format=%cI 2>$null)
+    if ($LASTEXITCODE -eq 0 -and $revision) {
+        $buildInfo = [pscustomobject]@{
+            repository = "TrapEmAll/HomeDashboard"
+            branch = "main"
+            revision = ([string]$revision).Trim()
+            builtAtUtc = if ($commitDate) { [DateTimeOffset]::Parse([string]$commitDate).UtcDateTime.ToString("o") } else { $null }
+        }
+    }
+}
+if ($null -eq $buildInfo) {
+    $buildInfo = [pscustomobject]@{
+        repository = "TrapEmAll/HomeDashboard"
+        branch = "main"
+        revision = "unknown"
+        builtAtUtc = (Get-Date).ToUniversalTime().ToString("o")
+    }
+}
+$buildInfoJson = ($buildInfo | ConvertTo-Json -Compress)
+Set-Content -LiteralPath (Join-Path $apiOutput "build-info.json") -Value $buildInfoJson -Encoding UTF8
+Set-Content -LiteralPath (Join-Path $agentOutput "build-info.json") -Value $buildInfoJson -Encoding UTF8
+
 Compress-Archive -Path (Join-Path $outputRoot "*") -DestinationPath $zipPath -Force
 Write-Host "Created $zipPath"
 }

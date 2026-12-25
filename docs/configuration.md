@@ -1,5 +1,21 @@
 # Configuration
 
+## Self-update
+
+The dashboard checks GitHub for a newer `main` revision and offers an in-app update button. Applying it launches `tools\open-elevated-update.ps1` (a Windows administrator prompt appears; services restart automatically when the update finishes).
+
+```json
+{
+  "Update": {
+    "Repository": "TrapEmAll/HomeDashboard",
+    "Branch": "main",
+    "CheckIntervalMinutes": 30
+  }
+}
+```
+
+Set `CheckIntervalMinutes` to `0` to disable the automatic check. Builds carry the source revision in `build-info.json`, written by `tools\publish-windows.ps1` (from git, or by the updater when it downloads the source zip).
+
 ## API service cards
 
 `src/HomeDashboard.Api/appsettings.json` contains the dashboard cards:
