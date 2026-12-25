@@ -1,0 +1,59 @@
+using System.Text;
+using Microsoft.Extensions.Options;
+
+namespace HomeDashboard.Api;
+
+/// <summary>Pushes newly observed dashboard alerts to the configured ntfy topic.</summary>
+public sealed class PushAlertService(
+    DiscordCommandRouter router,
+    ICommandCenterService commandCenter,
+    IHttpClientFactory clients,
+    IOptions<DashboardOptions> options,
+    ILogger<PushAlertService> logger) : BackgroundService
+{
+    private string? lastNotice;
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        var interval = TimeSpan.FromMinutes(Math.Max(5, options.Value.AlertNotifyIntervalMinutes));
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                await PushAsync(stoppingToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning(ex, "The ntfy alert push failed.");
+            }
+
+            try
+            {
+                await Task.Delay(interval, stoppingToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
+    }
+
+    private async Task PushAsync(CancellationToken cancellationToken)
+    {
+        var configuration = commandCenter.GetNtfyConfiguration();
+        if (configuration is null) return;
+        var notice = await router.GetAlertsNoticeAsync(cancellationToken);
+        if (notice is null || notice == lastNotice) return;
+
+        var client = clients.CreateClient("push-alerts");
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(configuration.BaseUrl), configuration.Topic))
+        {
+            Content = new StringContent(notice, Encoding.UTF8, "text/plain")
+        };
+        request.Headers.TryAddWithoutValidation("X-Title", "HomeDashboard alerts");
+        using var response = await client.SendAsync(request, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        lastNotice = notice;
+        logger.LogInformation("Pushed an alert notice to ntfy topic {Topic}.", configuration.Topic);
+    }
+}

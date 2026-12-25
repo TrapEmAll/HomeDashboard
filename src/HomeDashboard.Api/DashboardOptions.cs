@@ -18,7 +18,7 @@ public sealed class DashboardOptions
     public int DiscordRateLimitCommands { get; init; } = 10;
     public int DiscordRateLimitWindowSeconds { get; init; } = 60;
     public int DiscordApiHealthFailureThreshold { get; init; } = 3;
-    public int DiscordAlertNotifyIntervalMinutes { get; init; } = 10;
+    public int AlertNotifyIntervalMinutes { get; init; } = 10;
 }
 
 public sealed class ServiceDefinition

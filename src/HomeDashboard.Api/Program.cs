@@ -83,6 +83,8 @@ builder.Services.AddHttpClient("update-check", client =>
     // GitHub rejects API requests without a User-Agent.
     client.DefaultRequestHeaders.UserAgent.ParseAdd("HomeDashboard-Updater");
 });
+builder.Services.AddHttpClient("push-alerts", client => client.Timeout = TimeSpan.FromSeconds(15));
+builder.Services.AddHostedService<PushAlertService>();
 builder.Services.AddSingleton<UpdateService>();
 builder.Services.AddSingleton<IUpdateService>(provider => provider.GetRequiredService<UpdateService>());
 builder.Services.AddHostedService(provider => provider.GetRequiredService<UpdateService>());

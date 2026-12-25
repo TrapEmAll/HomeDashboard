@@ -112,7 +112,7 @@ public sealed class DiscordBotService(
     {
         if (!configuration.AlertNotifications) return;
         if (DateTimeOffset.UtcNow < nextAlertCheckAt) return;
-        nextAlertCheckAt = DateTimeOffset.UtcNow.AddMinutes(Math.Max(5, dashboardOptions.Value.DiscordAlertNotifyIntervalMinutes));
+        nextAlertCheckAt = DateTimeOffset.UtcNow.AddMinutes(Math.Max(5, dashboardOptions.Value.AlertNotifyIntervalMinutes));
         try
         {
             var notice = await router.GetAlertsNoticeAsync(cancellationToken);

@@ -28,6 +28,7 @@ public interface ICommandCenterService
     CommandCenterArchive Export();
     void Restore(CommandCenterArchive archive);
     DiscordBotConfiguration? GetDiscordConfiguration();
+    NtfyConfiguration? GetNtfyConfiguration();
     void SetIntegrationConnection(string id, bool connected, string status);
 }
 
@@ -41,6 +42,8 @@ public sealed record DiscordBotConfiguration(
     ulong BriefingChannelId,
     TimeOnly BriefingTime,
     bool AlertNotifications);
+
+public sealed record NtfyConfiguration(string BaseUrl, string Topic);
 
 public sealed class CommandCenterService : ICommandCenterService
 {
@@ -479,6 +482,18 @@ public sealed class CommandCenterService : ICommandCenterService
                 ulong.TryParse(integration.Settings.GetValueOrDefault("briefingChannelId"), out var briefingChannelId) ? briefingChannelId : 0,
                 TimeOnly.TryParse(integration.Settings.GetValueOrDefault("briefingTime"), out var briefingTime) ? briefingTime : new TimeOnly(8, 0),
                 string.Equals(integration.Settings.GetValueOrDefault("alertNotifications"), "true", StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    public NtfyConfiguration? GetNtfyConfiguration()
+    {
+        lock (gate)
+        {
+            var integration = state.Integrations.FirstOrDefault(item => item.Id == "ntfy" && item.Enabled);
+            var topic = integration?.Settings.GetValueOrDefault("topic")?.Trim();
+            if (integration is null || string.IsNullOrWhiteSpace(topic)) return null;
+            var baseUrl = string.IsNullOrWhiteSpace(integration.BaseUrl) ? "https://ntfy.sh" : integration.BaseUrl!.Trim().TrimEnd('/');
+            return new NtfyConfiguration(baseUrl, topic!);
         }
     }
 

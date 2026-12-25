@@ -29,6 +29,25 @@ public sealed class CommandCenterServiceTests : IDisposable
     }
 
     [Fact]
+    public void NtfyConfigurationReadsTopicAndDefaultsBaseUrl()
+    {
+        var service = CreateService();
+        Assert.Null(service.GetNtfyConfiguration());
+
+        service.UpdateIntegration("ntfy", new UpdateIntegrationRequest("ntfy", null, true, null,
+            new Dictionary<string, string> { ["topic"] = " homedashboard " }));
+        var configuration = service.GetNtfyConfiguration();
+
+        Assert.Equal("https://ntfy.sh", configuration?.BaseUrl);
+        Assert.Equal("homedashboard", configuration?.Topic);
+
+        service.UpdateIntegration("ntfy", new UpdateIntegrationRequest("ntfy", "http://ntfy.local:8080/", true, null,
+            new Dictionary<string, string> { ["topic"] = "alerts" }));
+
+        Assert.Equal("http://ntfy.local:8080", service.GetNtfyConfiguration()?.BaseUrl);
+    }
+
+    [Fact]
     public void IntegrationResponsesMaskSavedSecrets()
     {
         var service = CreateService();
