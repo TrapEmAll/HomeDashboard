@@ -1,0 +1,11 @@
+**/bin/
+**/obj/
+**/node_modules/
+web/dist/
+outputs/
+backups/
+.git/
+tests/
+docs/
+tools/
+*.md

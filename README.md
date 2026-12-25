@@ -29,6 +29,14 @@ dotnet run --project src/HomeDashboard.Api --urls http://localhost:5000
 
 Open `http://localhost:5000` and sign in with `Security:DashboardPassword` from `src/HomeDashboard.Api/appsettings.json`.
 
+### Docker
+
+```bash
+docker compose up --build
+```
+
+The API container serves the dashboard shell and stores state in a named volume. The Windows agent is not part of the image; run it on a Windows host (or as a Windows service) and let the dashboard call it across the network as usual.
+
 The API exposes:
 
 - `GET /health`

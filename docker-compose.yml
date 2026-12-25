@@ -1,0 +1,15 @@
+services:
+  api:
+    build: .
+    container_name: homedashboard-api
+    ports:
+      - "5000:5000"
+    environment:
+      ASPNETCORE_URLS: "http://+:5000"
+    volumes:
+      - api-data:/app/data
+      # Optional: mount your local overrides instead of editing the image.
+      # - ./appsettings.Local.json:/app/appsettings.Local.json:ro
+
+volumes:
+  api-data:
