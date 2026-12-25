@@ -11,6 +11,7 @@ public sealed class DashboardSecurityOptions
     public string? AgentApiKey { get; init; }
     public string? DashboardPassword { get; init; }
     public string? DashboardPasswordHash { get; init; }
+    public string? TotpSecret { get; init; }
     public string SessionCookieName { get; init; } = "HomeDashboard.Session";
     public TimeSpan SessionDuration { get; init; } = TimeSpan.FromHours(12);
 }
@@ -20,6 +21,7 @@ public interface IApiKeyValidator
     bool IsDashboardKeyValid(string? apiKey);
     bool IsAgentKeyValid(string? apiKey);
     bool IsDashboardPasswordValid(string? password);
+    bool IsTotpValid(string? code);
 }
 
 public sealed class ApiKeyValidator(IOptions<DashboardSecurityOptions> options) : IApiKeyValidator
@@ -29,6 +31,9 @@ public sealed class ApiKeyValidator(IOptions<DashboardSecurityOptions> options) 
 
     public bool IsAgentKeyValid(string? apiKey)
         => IsValid(apiKey, options.Value.AgentApiKey);
+
+    public bool IsTotpValid(string? code)
+        => options.Value.TotpSecret is null || Totp.Verify(options.Value.TotpSecret, code);
 
     public bool IsDashboardPasswordValid(string? password)
     {

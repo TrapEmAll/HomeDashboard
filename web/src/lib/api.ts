@@ -35,12 +35,12 @@ export async function getSession(): Promise<AuthSession> {
   return readJson<AuthSession>(response);
 }
 
-export async function login(password: string, username?: string): Promise<AuthSession> {
+export async function login(password: string, username?: string, totp?: string): Promise<AuthSession> {
   const response = await fetch(`${apiBaseUrl}/auth/login`, {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ password, username: username || null })
+    body: JSON.stringify({ password, username: username || null, totp: totp || null })
   });
 
   return readJson<AuthSession>(response);

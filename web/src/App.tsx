@@ -21,6 +21,7 @@ export function App() {
   const [authenticated, setAuthenticated] = useState(false);
   const [password, setPassword] = useState("");
   const [username, setUsername] = useState("");
+  const [totp, setTotp] = useState("");
   const [signingIn, setSigningIn] = useState(false);
   const [setupStatus, setSetupStatus] = useState<SetupStatus | null>(null);
   const [setupSaving, setSetupSaving] = useState(false);
@@ -231,10 +232,11 @@ export function App() {
     setSigningIn(true);
     setError(null);
     try {
-      const session = await login(password, username);
+      const session = await login(password, username, totp);
       setAuthenticated(session.isAuthenticated);
       setPassword("");
       setUsername("");
+      setTotp("");
       await load();
     } catch {
       setError("Sign in failed. Check the dashboard password in API configuration.");
@@ -401,6 +403,14 @@ export function App() {
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             placeholder="Dashboard password"
+          />
+          <input
+            aria-label="One-time code"
+            value={totp}
+            onChange={(event) => setTotp(event.target.value)}
+            placeholder="One-time code (if 2FA is on)"
+            inputMode="numeric"
+            autoComplete="one-time-code"
           />
           <button type="submit" disabled={signingIn || password.length === 0}>
             {signingIn ? "Signing in..." : "Sign in"}

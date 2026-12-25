@@ -166,7 +166,8 @@ public enum RestartState
 
 public sealed record LoginRequest(
     string Password,
-    string? Username = null);
+    string? Username = null,
+    string? Totp = null);
 
 public sealed record AuthSession(
     bool IsAuthenticated,

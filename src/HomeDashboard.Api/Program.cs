@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using System.IO.Compression;
@@ -190,6 +191,11 @@ app.MapPost("/auth/login", (LoginRequest request, IApiKeyValidator validator, IB
         return Results.Unauthorized();
     }
 
+    if (!validator.IsTotpValid(request.Totp))
+    {
+        return Results.Json(new { error = "A valid one-time code is required." }, statusCode: StatusCodes.Status401Unauthorized);
+    }
+
     var session = sessions.Create(out var token, profile?.Id ?? "owner", profile?.DisplayName ?? "Owner", profile?.Role ?? "Administrator");
     context.Response.Cookies.Append(options.Value.SessionCookieName, token, new CookieOptions
     {
@@ -210,6 +216,38 @@ app.MapPost("/auth/logout", (IBrowserSessionStore sessions, IOptions<DashboardSe
 });
 app.MapGet("/auth/session", (IBrowserSessionStore sessions, IOptions<DashboardSecurityOptions> options, HttpContext context)
     => Results.Ok(sessions.Get(context.Request.Cookies[options.Value.SessionCookieName])));
+// Administrator-only TOTP provisioning; kept outside /api so the middleware role rules do not apply.
+app.MapPost("/setup/totp", async (IBrowserSessionStore sessions, IOptions<DashboardSecurityOptions> options, ILocalSettingsWriter writer, HttpContext context, CancellationToken cancellationToken) =>
+{
+    var session = sessions.Get(context.Request.Cookies[options.Value.SessionCookieName]);
+    if (!session.IsAuthenticated || !string.Equals(session.Role, "Administrator", StringComparison.OrdinalIgnoreCase))
+    {
+        return Results.Unauthorized();
+    }
+
+    var secret = Totp.GenerateSecret();
+    var path = Path.Combine(AppContext.BaseDirectory, "appsettings.Local.json");
+    JsonNode? root = null;
+    if (File.Exists(path))
+    {
+        await using var stream = File.OpenRead(path);
+        root = await JsonNode.ParseAsync(stream, cancellationToken: cancellationToken);
+    }
+    root ??= new JsonObject();
+    if (root["Security"] is not JsonObject security)
+    {
+        security = new JsonObject();
+        root["Security"] = security;
+    }
+    security["TotpSecret"] = secret;
+    await writer.WriteAsync(root.ToJsonString(), cancellationToken);
+    return Results.Ok(new
+    {
+        secret,
+        otpauth = Totp.OtpAuthUri(secret, "HomeDashboard", session.DisplayName ?? "owner"),
+        message = "Saved to appsettings.Local.json. Restart the API to start requiring codes."
+    });
+});
 app.MapGet("/api/update", (IUpdateService update) => Results.Ok(update.GetStatus()));
 app.MapPost("/api/update/apply", (IUpdateService update, IAgentCommandStore auditStore) =>
 {
