@@ -132,6 +132,38 @@ app.UseRateLimiter();
 app.UseMiddleware<ApiKeyMiddleware>();
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok", checkedAt = DateTimeOffset.UtcNow }));
+// Plex posts form-encoded payloads and cannot send headers, so the dashboard key travels in the URL.
+app.MapPost("/webhooks/plex", async (HttpContext context, IApiKeyValidator validator, ICommandCenterService commandCenter, CancellationToken cancellationToken) =>
+{
+    if (!validator.IsDashboardKeyValid(context.Request.Query["key"].FirstOrDefault()))
+    {
+        return Results.Unauthorized();
+    }
+
+    var form = await context.Request.ReadFormAsync(cancellationToken);
+    var payload = form["payload"].ToString();
+    if (string.IsNullOrWhiteSpace(payload))
+    {
+        return Results.BadRequest(new { error = "The Plex payload field was missing." });
+    }
+
+    try
+    {
+        var webhook = PlexWebhookParser.Parse(payload);
+        if (webhook is null)
+        {
+            return Results.Ok(new { message = "The event had no name and was ignored." });
+        }
+
+        commandCenter.Ingest(webhook);
+        return Results.Ok(new { message = "The event was captured." });
+    }
+    catch (JsonException)
+    {
+        return Results.BadRequest(new { error = "The Plex payload was not valid JSON." });
+    }
+});
+
 app.MapGet("/metrics", async (IServiceStatusProvider services, ISystemStatsProvider stats, CancellationToken cancellationToken) =>
 {
     var cards = await services.GetServicesAsync(cancellationToken);
